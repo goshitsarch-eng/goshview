@@ -8,3 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+# The decoder the tests verify packets with.
+opus-pure = "=0.2.7"
