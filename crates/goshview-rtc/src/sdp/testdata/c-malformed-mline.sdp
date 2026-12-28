@@ -1,0 +1,10 @@
+v=0
+m=broken
+m=video 9 UDP/TLS/RTP/SAVPF 102
+a=ice-ufrag:u
+a=ice-pwd:p
+a=fingerprint:sha-256 AA
+a=extmap:0 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:15 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1;profile-level-id=42e01f

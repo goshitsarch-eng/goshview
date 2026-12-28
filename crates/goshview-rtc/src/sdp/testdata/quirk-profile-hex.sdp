@@ -1,0 +1,13 @@
+v=0
+m=video 9 p 100 101 102 103
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=rtpmap:100 H264/90000
+a=fmtp:100 packetization-mode=1;profile-level-id=64000f
+a=rtpmap:101 H264/90000
+a=fmtp:101 packetization-mode=1;profile-level-id=6400-1
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1;profile-level-id=6400+f
+a=rtpmap:103 H264/90000
+a=fmtp:103 packetization-mode=1;profile-level-id=64000X

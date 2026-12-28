@@ -1,0 +1,18 @@
+v=0
+o=- 787 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+m=video 9 UDP/TLS/RTP/SAVPF 114 104
+c=IN IP4 0.0.0.0
+a=ice-ufrag:sdru
+a=ice-pwd:sdrpassword1234567890123
+a=fingerprint:sha-256 AA:BB:CC
+a=setup:actpass
+a=mid:0
+a=recvonly
+a=rtcp-mux
+a=rtpmap:114 H265/90000
+a=fmtp:114 level-id=120;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:104 H264/90000
+a=fmtp:104 packetization-mode=1;profile-level-id=640032

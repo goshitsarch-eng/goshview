@@ -1,0 +1,18 @@
+v=0
+a=ice-ufrag:sess
+a=ice-pwd:sessionpassword
+a=fingerprint:SHA-256 aa:bb:cc
+a=setup:passive
+m=audio 9 p 111
+a=ice-ufrag:audio
+a=setup:active
+m=video 9 p 102
+a=ice-ufrag:vid0
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=setup:holdconn
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+a=ice-ufrag:appu
+a=ice-pwd:apppassword

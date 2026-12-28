@@ -1,0 +1,29 @@
+v=0
+m=video 9 p 100 101 102 103 104 105 106 107
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=rtpmap:100 h264/90000
+a=fmtp:100  ; packetization-mode= 1 ;profile-level-id= 4D001F 
+a=rtpmap:101 H264/90000
+a=fmtp:101 	packetization-mode=1
+a=rtpmap:102 H264/90000
+a=fmtp:102 PACKETIZATION-MODE=001;PROFILE-LEVEL-ID=64001Fzzzzzzzzzzzzzzz
+a=rtpmap:103 H264/90000
+a=fmtp:103 packetization-mode=1;profile-level-id=42e0 1
+a=rtpmap:104 H264/90000
+a=fmtp:104 packetization-mode=1;profile-level-id=64000x
+a=rtpmap:105 hevc/90000
+a=fmtp:105 level-id= 93;max-recv-level-id=93 ;profile-id= 2 
+a=rtpmap:106 H265/90000
+a=fmtp:106 level-id=255;max-recv-level-id=256;profile-id=32
+a=rtpmap:107 H265/90000
+a=fmtp:107 profile-id=0;level-id=0
+a=rtpmap:0 rtx/90000
+a=fmtp:0 apt=106
+a=rtpmap:99 rtx/90000
+a=fmtp:99 apt=106
+a=rtpmap:98 rtx/90000
+a=fmtp:98 apt= 105 
+a=rtpmap:97 rtx/90000
+a=fmtp:97 apt=0105x

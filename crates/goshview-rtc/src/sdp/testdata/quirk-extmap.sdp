@@ -1,0 +1,16 @@
+v=0
+s=-
+m=video 9 UDP/TLS/RTP/SAVPF 102
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=mid:0
+a=recvonly
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1;profile-level-id=42e01f
+a=extmap:+5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:14/recvonly http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6x http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:-18446744073709551612 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:000000000000000000000000000000003http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay extra

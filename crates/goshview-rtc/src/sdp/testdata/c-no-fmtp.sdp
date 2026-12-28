@@ -1,0 +1,6 @@
+v=0
+m=video 9 UDP/TLS/RTP/SAVPF 102
+a=ice-ufrag:u
+a=ice-pwd:p
+a=fingerprint:sha-256 AA
+a=rtpmap:102 H264/90000
