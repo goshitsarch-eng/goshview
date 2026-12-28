@@ -51,6 +51,9 @@ until socket=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$') &&
     sleep 0.05
 done
 export WAYLAND_DISPLAY="$socket"
+# Tests that capture or inject must refuse to run without this: the desktop you
+# are using also sets WAYLAND_DISPLAY.
+export GOSHVIEW_HEADLESS=1
 export SWAYSOCK="$XDG_RUNTIME_DIR/$sock"
 
 if command -v pipewire >/dev/null; then
