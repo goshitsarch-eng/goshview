@@ -1,0 +1,11 @@
+[package]
+name = "goshview-encode"
+description = "Video encoders for the goshview host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+goshview-media = { path = "../goshview-media" }

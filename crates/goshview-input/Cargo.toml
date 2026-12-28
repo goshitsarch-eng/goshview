@@ -1,0 +1,12 @@
+[package]
+name = "goshview-input"
+description = "Input injection and clipboard for the goshview host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+goshview-media = { path = "../goshview-media" }
+goshview-proto = { path = "../goshview-proto" }
