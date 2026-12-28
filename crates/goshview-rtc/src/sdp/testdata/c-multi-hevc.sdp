@@ -1,0 +1,22 @@
+v=0
+o=- 4 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+m=video 9 UDP/TLS/RTP/SAVPF 108 110 111 112
+c=IN IP4 0.0.0.0
+a=mid:0
+a=ice-ufrag:hevcuf2
+a=ice-pwd:hevcpassword123456789012
+a=fingerprint:sha-256 01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF
+a=setup:actpass
+a=recvonly
+a=rtcp-mux
+a=rtpmap:108 H265/90000
+a=fmtp:108 level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:110 H265/90000
+a=fmtp:110 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:111 H265/90000
+a=fmtp:111 level-id=99999999999999999999;max-recv-level-id=186abc;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:112 H265/90000
+a=fmtp:112 level-id=180;profile-id=2;tier-flag=0;tx-mode=SRST

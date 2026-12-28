@@ -1,0 +1,9 @@
+v=0
+m=video 9 UDP/TLS/RTP/SAVPF 104 102
+a=ice-ufrag:u
+a=ice-pwd:p
+a=fingerprint:sha-256 AA
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640034
+a=rtpmap:104 H264/90000
+a=rtpmap:102 H264/90000

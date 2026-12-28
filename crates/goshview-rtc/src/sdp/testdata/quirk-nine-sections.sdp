@@ -1,0 +1,27 @@
+v=0
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=group:BUNDLE m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11
+m=text 9 p0 f0
+a=mid:m0
+m=text 9 p1 f1
+a=mid:m1
+m=text 9 p2 f2
+a=mid:m2
+m=text 9 p3 f3
+a=mid:m3
+m=text 9 p4 f4
+a=mid:m4
+m=text 9 p5 f5
+a=mid:m5
+m=text 9 p6 f6
+a=mid:m6
+m=video 9 UDP/TLS/RTP/SAVPF 102
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+a=setup:passive
+a=mid:m8
+a=rtpmap:111 opus/48000/2
+a=ice-ufrag:late

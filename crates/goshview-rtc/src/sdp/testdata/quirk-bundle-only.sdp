@@ -1,0 +1,18 @@
+v=0
+a=group:BUNDLE a	v  d
+m=audio 0 p 111
+a=bundle-only
+a=mid:x
+a=rtpmap:111 opus/48000/2
+m=video 0 p 102
+a=bundle-only
+a=mid:v
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+a=bundle-only
+m=audio 0 p 111
+a=mid:a

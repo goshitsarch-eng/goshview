@@ -1,0 +1,471 @@
+== H264
+ufrag=hevcuf
+pwd=hevcpassword123456789012
+fingerprint=AA:BB:CC
+setup=actpass
+video section=0 mid=0 codec=H264 pt=102 rtx=103 plid=640032 mode=1 profile=0 mux=1 fb=1101 playout=5 twcc=3
+video fmtp=level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+audio none
+data none
+section video|UDP/TLS/RTP/SAVPF|102|0|9|0|recvonly
+bundle 0
+video send=1
+answer 0 1176
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 102 103
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=rtcp-fb:102 nack pli
+a=rtcp-fb:102 nack
+a=rtcp-fb:102 transport-cc
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+a=rtpmap:103 rtx/90000
+a=fmtp:103 apt=102
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+answer 1 1143
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 102
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=rtcp-fb:102 nack pli
+a=rtcp-fb:102 transport-cc
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+answer 2 1187
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 102 103
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=rtcp-fb:102 nack pli
+a=rtcp-fb:102 nack
+a=rtcp-fb:102 transport-cc
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+a=rtpmap:103 rtx/90000
+a=fmtp:103 apt=102
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+answer 3 1119
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 102 103
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=rtcp-fb:102 nack pli
+a=rtcp-fb:102 nack
+a=rtcp-fb:102 transport-cc
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032
+a=rtpmap:103 rtx/90000
+a=fmtp:103 apt=102
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+== H265
+ufrag=hevcuf
+pwd=hevcpassword123456789012
+fingerprint=AA:BB:CC
+setup=actpass
+video section=0 mid=0 codec=H265 pt=108 rtx=109 plid= mode=0 profile=1 mux=1 fb=1101 playout=5 twcc=3
+video fmtp=level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+audio none
+data none
+section video|UDP/TLS/RTP/SAVPF|102|0|9|0|recvonly
+bundle 0
+video send=1
+answer 0 1156
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+answer 1 1123
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 108
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+answer 2 1167
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+answer 3 1099
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+== H265-MAIN10
+ufrag=hevcuf
+pwd=hevcpassword123456789012
+fingerprint=AA:BB:CC
+setup=actpass
+video section=0 mid=0 codec=H265 pt=108 rtx=109 plid= mode=0 profile=1 mux=1 fb=1101 playout=5 twcc=3
+video fmtp=level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+audio none
+data none
+section video|UDP/TLS/RTP/SAVPF|102|0|9|0|recvonly
+bundle 0
+video send=1
+answer 0 1156
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+answer 1 1123
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 108
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+answer 2 1167
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+answer 3 1099
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 108 109
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:108 H265/90000
+a=rtcp-fb:108 nack pli
+a=rtcp-fb:108 nack
+a=rtcp-fb:108 transport-cc
+a=fmtp:108 level-id=153;profile-id=1;tier-flag=0;tx-mode=SRST
+a=rtpmap:109 rtx/90000
+a=fmtp:109 apt=108
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates

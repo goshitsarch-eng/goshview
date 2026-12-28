@@ -1,0 +1,14 @@
+v=0
+a=group:BUNDLE 0 0 1
+m=video 9 p 102
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=mid:0
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1
+m=audio 9 p 111
+a=mid:0
+a=rtpmap:111 opus/48000/2
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+a=mid: 0

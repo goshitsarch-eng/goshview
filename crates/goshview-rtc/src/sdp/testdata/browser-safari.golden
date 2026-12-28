@@ -1,0 +1,683 @@
+== H264
+ufrag=4ZcD
+pwd=2/1muCWoOi3uLifh0NuRHlSE
+fingerprint=4A:AD:B9:B1:3F:82:18:3B:54:02:12:DF:3E:5D:49:6B:19:E5:7C:AB:3F:1A:8C:62:8D:9F:45:1E:2C:6B:7A:90
+setup=actpass
+video section=0 mid=0 codec=H264 pt=96 rtx=97 plid=640c1f mode=1 profile=0 mux=1 fb=1110 playout=0 twcc=0
+video fmtp=level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f
+audio section=1 mid=1 opus=111 stereo=0 send=1
+audio fmtp=useinbandfec=1
+data section=2 mid=2 port=5000 max=65535
+section video|UDP/TLS/RTP/SAVPF|96|0|9|0|recvonly
+section audio|UDP/TLS/RTP/SAVPF|111|1|9|0|recvonly
+section application|UDP/DTLS/SCTP|webrtc-datachannel|2|9|0|sendrecv
+bundle 0
+bundle 1
+bundle 2
+candidate fd000000000000000000000000001234 51001
+candidate cb007107 51002
+video send=1
+answer 0 1932
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 96 97
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:96 H264/90000
+a=rtcp-fb:96 ccm fir
+a=rtcp-fb:96 nack pli
+a=rtcp-fb:96 nack
+a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f
+a=rtpmap:97 rtx/90000
+a=fmtp:97 apt=96
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+m=audio 40123 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1431660134 cname:tailrtc
+a=ssrc:1431660134 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 40123 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 1 1613
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 96
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:96 H264/90000
+a=rtcp-fb:96 ccm fir
+a=rtcp-fb:96 nack pli
+a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+answer 2 1454
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 96 97
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:96 H264/90000
+a=rtcp-fb:96 ccm fir
+a=rtcp-fb:96 nack pli
+a=rtcp-fb:96 nack
+a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f
+a=rtpmap:97 rtx/90000
+a=fmtp:97 apt=96
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 3 1382
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 96 97
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:96 H264/90000
+a=rtcp-fb:96 ccm fir
+a=rtcp-fb:96 nack pli
+a=rtcp-fb:96 nack
+a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f
+a=rtpmap:97 rtx/90000
+a=fmtp:97 apt=96
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 65535 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+== H265
+ufrag=4ZcD
+pwd=2/1muCWoOi3uLifh0NuRHlSE
+fingerprint=4A:AD:B9:B1:3F:82:18:3B:54:02:12:DF:3E:5D:49:6B:19:E5:7C:AB:3F:1A:8C:62:8D:9F:45:1E:2C:6B:7A:90
+setup=actpass
+video section=0 mid=0 codec=H265 pt=100 rtx=101 plid= mode=0 profile=1 mux=1 fb=0000 playout=0 twcc=0
+video fmtp=profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+audio section=1 mid=1 opus=111 stereo=0 send=1
+audio fmtp=useinbandfec=1
+data section=2 mid=2 port=5000 max=65535
+section video|UDP/TLS/RTP/SAVPF|96|0|9|0|recvonly
+section audio|UDP/TLS/RTP/SAVPF|111|1|9|0|recvonly
+section application|UDP/DTLS/SCTP|webrtc-datachannel|2|9|0|sendrecv
+bundle 0
+bundle 1
+bundle 2
+candidate fd000000000000000000000000001234 51001
+candidate cb007107 51002
+video send=1
+answer 0 1876
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+m=audio 40123 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1431660134 cname:tailrtc
+a=ssrc:1431660134 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 40123 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 1 1572
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 100
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+answer 2 1398
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 3 1326
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 65535 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+== H265-MAIN10
+ufrag=4ZcD
+pwd=2/1muCWoOi3uLifh0NuRHlSE
+fingerprint=4A:AD:B9:B1:3F:82:18:3B:54:02:12:DF:3E:5D:49:6B:19:E5:7C:AB:3F:1A:8C:62:8D:9F:45:1E:2C:6B:7A:90
+setup=actpass
+video section=0 mid=0 codec=H265 pt=100 rtx=101 plid= mode=0 profile=1 mux=1 fb=0000 playout=0 twcc=0
+video fmtp=profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+audio section=1 mid=1 opus=111 stereo=0 send=1
+audio fmtp=useinbandfec=1
+data section=2 mid=2 port=5000 max=65535
+section video|UDP/TLS/RTP/SAVPF|96|0|9|0|recvonly
+section audio|UDP/TLS/RTP/SAVPF|111|1|9|0|recvonly
+section application|UDP/DTLS/SCTP|webrtc-datachannel|2|9|0|sendrecv
+bundle 0
+bundle 1
+bundle 2
+candidate fd000000000000000000000000001234 51001
+candidate cb007107 51002
+video send=1
+answer 0 1876
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 40123 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 286335522 858997828
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=ssrc:858997828 cname:tailrtc
+a=ssrc:858997828 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+m=audio 40123 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1431660134 cname:tailrtc
+a=ssrc:1431660134 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 40123 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 1 1572
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 100
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:1
+a=sendonly
+a=msid:desktop-video system-audio
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video system-audio
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+answer 2 1398
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 9 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 1 2
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=ssrc:2 cname:tailrtc
+a=ssrc:2 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates
+answer 3 1326
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 2
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=video 65535 UDP/TLS/RTP/SAVPF 100 101
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:0
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:100 H265/90000
+a=fmtp:100 profile-id=1;tier-flag=0;level-id=123;tx-mode=SRST;sprop-max-don-diff=0
+a=rtpmap:101 rtx/90000
+a=fmtp:101 apt=100
+a=ssrc-group:FID 7 8
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=ssrc:8 cname:tailrtc
+a=ssrc:8 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:1
+a=inactive
+m=application 65535 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:2
+a=sctp-port:5000
+a=max-message-size:262144
+a=end-of-candidates

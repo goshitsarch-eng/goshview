@@ -1,0 +1,180 @@
+== H264
+ufrag=uf01
+pwd=password123456789012345
+fingerprint=AA:BB:CC
+setup=actpass
+video section=1 mid=v codec=H264 pt=102 rtx=0 plid=42e01f mode=1 profile=0 mux=0 fb=0000 playout=0 twcc=0
+video fmtp=packetization-mode=1
+audio none
+data none
+section audio|p|111|x|0|1|sendrecv
+section video|p|102|v|0|1|sendrecv
+section application|UDP/DTLS/SCTP|webrtc-datachannel||0|1|sendrecv
+section audio|p|111|a|0|0|sendrecv
+bundle a
+bundle v
+bundle d
+video send=1
+answer 0 986
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE v
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:x
+a=inactive
+m=video 40123 UDP/TLS/RTP/SAVPF 102
+c=IN IP4 127.0.0.1
+a=rtcp:40123 IN IP4 127.0.0.1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:v
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=ssrc:286335522 cname:tailrtc
+a=ssrc:286335522 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 127.0.0.1 40123 typ host generation 0
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:a
+a=inactive
+answer 1 1135
+v=0
+o=- 4219847261 7 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE v
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:x
+a=inactive
+m=video 9 UDP/TLS/RTP/SAVPF 102
+c=IN IP6 fd7a:115c:a1e0::1
+a=rtcp:9 IN IP6 fd7a:115c:a1e0::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:active
+a=mid:v
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=ssrc:4294967295 cname:tailrtc
+a=ssrc:4294967295 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 fd7a:115c:a1e0::1 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 100.64.0.1 9 typ host generation 0
+a=candidate:3 1 udp 2122259711 192.168.1.20 9 typ host generation 0
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:a
+a=inactive
+answer 2 1029
+v=0
+o=- 4219847261 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE v
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:x
+a=inactive
+m=video 9 UDP/TLS/RTP/SAVPF 102
+c=IN IP4 192.168.1.2
+a=rtcp:9 IN IP4 192.168.1.2
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:v
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=ssrc:1 cname:tailrtc
+a=ssrc:1 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 192.168.1.2 9 typ host generation 0
+a=candidate:2 1 udp 2122259967 10.0.0.1 9 typ host generation 0
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:a
+a=inactive
+answer 3 961
+v=0
+o=- 4219847261 4294967295 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE v
+a=extmap-allow-mixed
+a=msid-semantic: WMS desktop-video
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:x
+a=inactive
+m=video 65535 UDP/TLS/RTP/SAVPF 102
+c=IN IP6 ::1
+a=rtcp:65535 IN IP6 ::1
+a=ice-ufrag:locufrag
+a=ice-pwd:localpassword123456789012
+a=ice-options:trickle
+a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
+a=setup:passive
+a=mid:v
+a=sendonly
+a=msid:desktop-video screen
+a=rtcp-mux
+a=rtcp-rsize
+a=rtpmap:102 H264/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=ssrc:7 cname:tailrtc
+a=ssrc:7 msid:desktop-video screen
+a=candidate:1 1 udp 2122260223 ::1 65535 typ host generation 0
+a=end-of-candidates
+m=application 0 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:2
+a=inactive
+m=audio 0 p 111
+c=IN IP4 0.0.0.0
+a=mid:a
+a=inactive
+== H265
+same as H264
+== H265-MAIN10
+same as H264

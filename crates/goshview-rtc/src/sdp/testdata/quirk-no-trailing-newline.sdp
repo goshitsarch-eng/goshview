@@ -1,0 +1,10 @@
+v=0
+s=-
+m=video 9 UDP/TLS/RTP/SAVPF 102
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=mid:0
+a=recvonly
+a=rtpmap:102 H264/90000
+a=fmtp:102 packetization-mode=1;profile-level-id=42e01f

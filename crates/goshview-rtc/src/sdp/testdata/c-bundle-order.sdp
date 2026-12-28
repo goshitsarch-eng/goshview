@@ -1,0 +1,23 @@
+v=0
+o=- 783 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE v a
+m=audio 0 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=mid:a
+a=bundle-only
+a=recvonly
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+m=video 9 UDP/TLS/RTP/SAVPF 104
+c=IN IP4 0.0.0.0
+a=ice-ufrag:orduf
+a=ice-pwd:ordpassword1234567890123
+a=fingerprint:sha-256 AA:BB:CC
+a=setup:actpass
+a=mid:v
+a=recvonly
+a=rtcp-mux
+a=rtpmap:104 H264/90000
+a=fmtp:104 packetization-mode=1;profile-level-id=640032

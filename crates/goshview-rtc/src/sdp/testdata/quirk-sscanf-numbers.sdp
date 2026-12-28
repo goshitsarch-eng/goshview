@@ -1,0 +1,15 @@
+v=0
+m=video 4294967297 UDP/TLS/RTP/SAVPF 104
+a=ice-ufrag:uf01
+a=ice-pwd:password123456789012345
+a=fingerprint:sha-256 AA:BB:CC
+a=rtpmap:4294967400 H264/90000
+a=fmtp:4294967400 packetization-mode=1;profile-level-id=640032
+a=fmtp: 104 packetization-mode=0
+a=rtcp-fb:-4294967192 nack
+a=rtcp-fb:104junk nack pli
+m=audio -1 X 111
+a=mid:a
+a=rtpmap:+111 OPUS/48000/2
+a=fmtp:111  stereo=1 ;x=2
+a=fmtp: 111 stereo=1

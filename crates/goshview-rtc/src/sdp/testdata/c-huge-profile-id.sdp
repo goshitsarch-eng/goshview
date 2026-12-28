@@ -1,0 +1,9 @@
+v=0
+m=video 9 UDP/TLS/RTP/SAVPF 114 115
+a=ice-ufrag:u
+a=ice-pwd:p
+a=fingerprint:sha-256 AA
+a=rtpmap:114 H265/90000
+a=fmtp:114 profile-id=99999999999999
+a=rtpmap:115 rtx/90000
+a=fmtp:115 apt=128
