@@ -119,6 +119,9 @@ dependencies = [
 [[package]]
 name = "goshview-opus"
 version = "0.1.0"
+dependencies = [
+ "opus-pure",
+]
 
 [[package]]
 name = "goshview-rtc"
@@ -165,6 +168,12 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "opus-pure"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da4787754eb8715b77c17af519b5de1e1c37d8fdb009c5aac8ae4c14da8fa79"
 
 [[package]]
 name = "r-efi"
