@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+rust-version = "1.101"
+repository = "https://github.com/goshitsarch-eng/goshview"
+
+[workspace.dependencies]
+goshview-opus = { path = "crates/goshview-opus" }
+goshview-rtc = { path = "crates/goshview-rtc" }
+
+aes = "0.9"
+ctr = "0.10"
+getrandom = "0.4"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+socket2 = "0.6"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

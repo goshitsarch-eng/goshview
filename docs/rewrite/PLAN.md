@@ -1,0 +1,45 @@
+# goshview rewrite plan
+
+goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote)
+(AGPL-3.0, by Lewis Orton), rewritten in Rust with [GPUI](https://gpui.rs).
+
+## Decisions
+
+| Topic | Decision |
+| :--- | :--- |
+| Platforms | Linux, macOS and Windows hosts |
+| Viewer | A native GPUI viewer replaces the browser viewer. Phones and tablets are no longer supported. |
+| WebRTC | TailRTC is ported to Rust by hand, before the hosts |
+| Toolchain | Rust 1.101.0, edition 2024, GPUI 0.3 |
+| License | AGPL-3.0, inherited from TailRemote |
+
+## Consequences of a native viewer
+
+TailRTC only sends media. The browser did everything on the receiving side, so
+goshview has to write it: SDP offer, DTLS client, SRTP receive, RTP
+reassembly, loss and bandwidth feedback, Opus decode, video decode, rendering
+and input capture.
+
+## Stages
+
+Each stage ends with passing tests. The original C, C++ and Swift stays in the
+tree as the reference until the Rust replacement for it is proven.
+
+1. **Engine** (`goshview-rtc`, `goshview-opus`): port TailRTC and TailOpus,
+   with their tests, checking output against the C code.
+2. **Sessions**: sending and receiving peers. Exit test: two Rust peers, and a
+   Rust viewer against the C host, exchange video, audio and data over UDP.
+3. **Linux host**: capture, encode, input, audio, clipboard, file transfer,
+   signaling server, settings, CLI.
+4. **Viewer**: decode, render, input, connection list.
+5. **Desktop UI**: GPUI host panel, replacing the hand-drawn Wayland, AppKit
+   and Win32 panels.
+6. **macOS and Windows hosts**.
+7. **Removal and packaging**: delete the replaced sources, rename the
+   remaining TailRemote assets, package all three platforms.
+
+## Testing limits
+
+Development happens on Linux aarch64. macOS and Windows code can be
+type-checked here with `cargo check --target`, but cannot be run or verified
+until it is built and tried on those systems.

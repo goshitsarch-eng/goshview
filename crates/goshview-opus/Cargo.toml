@@ -1,0 +1,10 @@
+[package]
+name = "goshview-opus"
+description = "Opus encoder for goshview (Rust port of TailOpus)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
