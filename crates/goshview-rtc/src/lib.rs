@@ -7,6 +7,7 @@
 
 pub mod bwe;
 pub mod crypto;
+pub mod dtls;
 pub mod rtp;
 pub mod sctp;
 pub mod sdp;
