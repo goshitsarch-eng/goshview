@@ -26,6 +26,9 @@ const TRANSACTION_RING: usize = 128;
 const CHECK_CONNECTING_US: u64 = 50_000;
 const CHECK_PENDING_US: u64 = 250_000;
 const CHECK_KEEPALIVE_US: u64 = 5_000_000;
+/// The viewer has no receiver reports to time, so its checks are also how it
+/// measures the round trip.
+const CHECK_VIEWER_US: u64 = 1_000_000;
 /// RFC 7675 consent freshness.
 const CONSENT_TIMEOUT_US: u64 = 30_000_000;
 const ALPHANUMERIC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -281,6 +284,8 @@ impl Link {
             CHECK_CONNECTING_US
         } else if self.pending.iter().any(|p| !p.verified) {
             CHECK_PENDING_US
+        } else if self.agent == Agent::Controlling {
+            CHECK_VIEWER_US
         } else {
             CHECK_KEEPALIVE_US
         }
