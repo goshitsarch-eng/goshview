@@ -38,6 +38,20 @@ tree as the reference until the Rust replacement for it is proven.
 7. **Removal and packaging**: delete the replaced sources, rename the
    remaining TailRemote assets, package all three platforms.
 
+## Status
+
+- Stage 1: `goshview-rtc` is ported. `goshview-opus` is in progress.
+- Stage 2: done. The exit test passes, including H.265 and repair of lost
+  packets; rerun it with `crates/goshview-rtc/tests/c_host/run.sh`.
+
+Not yet done in the engine:
+
+- SRTP and SCTP keys are not wiped from memory when a session ends, as the C
+  code does.
+- A data channel association that never finishes its handshake is not retried.
+- The C sources have the same two SCTP gaps: a restarted association is not
+  adopted, and a stale cookie is resent until the server rejects it.
+
 ## Testing limits
 
 Development happens on Linux aarch64. macOS and Windows code can be
