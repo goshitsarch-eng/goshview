@@ -15,13 +15,27 @@ if [ "${1:-}" != "--inside" ]; then
     runtime=$(mktemp -d "${TMPDIR:-/tmp}/goshview-headless.XXXXXX")
     chmod 700 "$runtime"
     trap 'rm -rf "$runtime"' EXIT INT TERM
+    # A bus with no service directories: otherwise toolkits start desktop
+    # portals on demand, which mount filesystems inside the runtime directory.
+    cat >"$runtime/bus.conf" <<CONF
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir=$runtime</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+CONF
     status=0
     env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY -u SWAYSOCK -u I3SOCK \
         -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS \
         -u PIPEWIRE_REMOTE -u PULSE_SERVER -u XAUTHORITY -u LIBEI_SOCKET \
         XDG_RUNTIME_DIR="$runtime" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
         WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-        dbus-run-session -- "$0" --inside "$@" || status=$?
+        dbus-run-session --config-file="$runtime/bus.conf" -- "$0" --inside "$@" || status=$?
     exit "$status"
 fi
 shift
