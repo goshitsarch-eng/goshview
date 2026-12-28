@@ -40,7 +40,9 @@ tree as the reference until the Rust replacement for it is proven.
 
 ## Status
 
-- Stage 1: `goshview-rtc` is ported. `goshview-opus` is in progress.
+- Stage 1: done. Both ports were compared with the C code by differential
+  tests. When `shared/TailOpus.c` is removed, `THIRD_PARTY_LICENSES.md` needs
+  updating.
 - Stage 2: done. The exit test passes, including H.265 and repair of lost
   packets; rerun it with `crates/goshview-rtc/tests/c_host/run.sh`.
 
@@ -53,6 +55,9 @@ Not yet done in the engine:
   adopted, and a stale cookie is resent until the server rejects it.
 
 ## Testing limits
+
+Capture and input tests run inside `tools/headless.sh`, a private compositor,
+so they cannot reach the desktop of the person running them.
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified
