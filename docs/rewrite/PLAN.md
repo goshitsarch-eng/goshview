@@ -54,6 +54,20 @@ Not yet done in the engine:
 - The C sources have the same two SCTP gaps: a restarted association is not
   adopted, and a stale cookie is resent until the server rejects it.
 
+## Viewer findings
+
+Checked with a throwaway GPUI 0.3 program in the headless compositor:
+
+- Video can be shown by painting a new `RenderImage` (B, G, R, A) per frame
+  and releasing the previous one with `Window::drop_image`.
+- GPUI reports logical key names only, but the host needs physical key codes.
+  On Wayland, a second `wl_keyboard` bound on GPUI's own connection (through its
+  raw display handle) receives them. X11, macOS and Windows will each need
+  their own source.
+- The Opus decoder the tests use, `opus-pure`, is pure Rust and matches
+  libopus, but is new, has one author and would parse network data. Keep the
+  decoder behind a wrapper so libopus bindings can replace it.
+
 ## Testing limits
 
 Capture and input tests run inside `tools/headless.sh`, a private compositor,
