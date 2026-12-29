@@ -1,6 +1,6 @@
 [package]
-name = "goshview-encode"
-description = "Video encoders for the goshview host"
+name = "goshview-codec"
+description = "Video encoding for the goshview host and decoding for the viewer"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

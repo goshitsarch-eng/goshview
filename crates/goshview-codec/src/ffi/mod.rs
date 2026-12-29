@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 pub(crate) mod openh264;
+pub(crate) mod openh264_decode;
 pub(crate) mod x264;
 
 use libloading::Library;

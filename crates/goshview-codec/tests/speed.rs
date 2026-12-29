@@ -1,6 +1,6 @@
 //! Timings, printed rather than asserted:
 //!
-//! `cargo test -p goshview-encode --release --test speed -- --ignored --nocapture`
+//! `cargo test -p goshview-codec --release --test speed -- --ignored --nocapture`
 
 #[path = "support/c_csc.rs"]
 mod c_csc;
@@ -10,8 +10,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use c_csc::CConverter;
-use goshview_encode::Encoder;
-use goshview_encode::convert::I420;
+use goshview_codec::Encoder;
+use goshview_codec::convert::I420;
 use goshview_media::VideoEncoder;
 use support::{Buffer, Image, backends, config};
 

@@ -9,7 +9,7 @@
 //!
 //! ```no_run
 //! use std::time::Instant;
-//! use goshview_encode::Encoder;
+//! use goshview_codec::Encoder;
 //! use goshview_media::*;
 //!
 //! let mut encoder = Encoder::new(EncoderConfig {
@@ -41,6 +41,7 @@
 #![deny(unsafe_code)]
 
 pub mod convert;
+pub mod decode;
 mod error;
 mod ffi;
 mod software;

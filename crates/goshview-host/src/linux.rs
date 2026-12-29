@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use goshview_capture::wlr::WlrCapture;
 use goshview_capture::{CaptureOptions, Compositor};
-use goshview_encode::Encoder;
+use goshview_codec::Encoder;
 use goshview_input::{Clipboard, Contents, WaylandInput};
 use goshview_media::{BoxError, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
 use goshview_proto::api;
@@ -109,7 +109,7 @@ impl Injector for Input {
 
 impl Desktop for LinuxDesktop {
     fn status(&self) -> api::DesktopStatus {
-        let probe = goshview_encode::probe();
+        let probe = goshview_codec::probe();
         let mut codecs = Vec::new();
         if probe.hevc {
             codecs.push("H265".to_owned());

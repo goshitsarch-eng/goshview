@@ -12,7 +12,7 @@ use libloading::Library;
 
 use crate::convert::I420;
 
-const SONAMES: [&str; 4] = [
+pub(super) const SONAMES: [&str; 4] = [
     "libopenh264.so",
     "libopenh264.so.8",
     "libopenh264.so.7",

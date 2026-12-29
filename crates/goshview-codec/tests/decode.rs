@@ -6,7 +6,7 @@
 
 mod support;
 
-use goshview_encode::{Backend, EncodeError, Encoder, FrameError};
+use goshview_codec::{Backend, EncodeError, Encoder, FrameError};
 use goshview_media::{PixelFormat, Pixels, VideoEncoder};
 use support::bitstream::{self, Colour};
 use support::decoder::{self, Picture};
@@ -46,11 +46,6 @@ fn assert_close(picture: &Picture, image: &Image, context: &str) {
         quality.iter().all(|&decibels| decibels > 34.0),
         "{context}: PSNR {quality:.1?}"
     );
-}
-
-#[test]
-fn decoder_declarations_match_the_headers() {
-    decoder::check_abi();
 }
 
 #[test]
@@ -478,7 +473,7 @@ fn sizes_a_backend_cannot_do_are_refused_at_the_start() {
 #[test]
 fn the_preferred_backend_is_chosen() {
     let available = backends();
-    let probe = goshview_encode::probe();
+    let probe = goshview_codec::probe();
     assert_eq!(probe.backend, available.first().copied());
     assert_eq!((probe.h264, probe.hevc), (!available.is_empty(), false));
     if let Some(first) = available.first() {

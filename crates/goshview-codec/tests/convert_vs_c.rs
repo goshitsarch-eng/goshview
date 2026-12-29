@@ -6,7 +6,7 @@ mod c_csc;
 mod support;
 
 use c_csc::{CConverter, Planes};
-use goshview_encode::convert::I420;
+use goshview_codec::convert::I420;
 use goshview_media::PixelFormat;
 use support::{Buffer, FORMATS, Random};
 

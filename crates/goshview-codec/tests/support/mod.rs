@@ -10,8 +10,8 @@ pub mod decoder;
 
 use std::time::{Duration, Instant};
 
-use goshview_encode::Backend;
-use goshview_encode::convert::I420;
+use goshview_codec::Backend;
+use goshview_codec::convert::I420;
 use goshview_media::{Codec, EncoderConfig, Frame, PixelFormat, Pixels};
 
 pub const FORMATS: [PixelFormat; 10] = [
