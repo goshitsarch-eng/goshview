@@ -1,17 +1,20 @@
-//! Stand-ins for the screen, the encoder and the input devices, and a viewer
-//! that connects over loopback.
+//! Stand-ins for the screen, the encoder, the sound and the input devices, and
+//! a viewer that connects over loopback.
 
 #![allow(dead_code)] // Each test binary uses its own part.
 
 pub mod host;
+pub mod sound;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::f32::consts::TAU;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use goshview_audio::{AudioCapture, AudioChunk, SAMPLE_RATE};
 use goshview_host::pipeline::{CaptureRequest, Injector, Media};
 use goshview_media::{
     BoxError, Codec, EncodedFrame, EncoderConfig, Frame, InputSink, Modifiers, PixelFormat, Pixels,
@@ -31,6 +34,8 @@ pub struct State {
     pub moving: bool,
     /// The display being captured has been unplugged.
     pub unplugged: bool,
+    /// The sound capture fails, once.
+    pub mute: bool,
 }
 
 /// What the stand-ins share with the test.
@@ -173,9 +178,66 @@ impl Injector for FakeInput {
     }
 }
 
+/// The pairs in each chunk of the stand-in sound, not a whole Opus frame.
+const CHUNK: u64 = 512;
+
+/// A tone on each channel, delivered as fast as it would be played.
+struct FakeAudio {
+    world: World,
+    started: Instant,
+    /// Sample pairs delivered.
+    sent: u64,
+    chunk: Vec<f32>,
+}
+
+impl AudioCapture for FakeAudio {
+    fn next_chunk(&mut self, timeout: Duration) -> Result<Option<AudioChunk<'_>>, BoxError> {
+        if std::mem::take(&mut self.world.0.lock().unwrap().mute) {
+            return Err("the sound went away".into());
+        }
+        let time = |pairs| Duration::from_micros(pairs * 1_000_000 / u64::from(SAMPLE_RATE));
+        let captured = self.started + time(self.sent);
+        let wait =
+            (self.started + time(self.sent + CHUNK)).saturating_duration_since(Instant::now());
+        if wait > timeout {
+            thread::sleep(timeout);
+            return Ok(None);
+        }
+        thread::sleep(wait);
+        let first = self.sent;
+        self.chunk.clear();
+        self.chunk.extend((first..first + CHUNK).flat_map(|n| {
+            let at = |hz: f32| 0.25 * (TAU * hz * n as f32 / SAMPLE_RATE as f32).sin();
+            [at(440.0), at(880.0)]
+        }));
+        self.sent += CHUNK;
+        Ok(Some(AudioChunk {
+            samples: &self.chunk,
+            captured,
+            discontinuity: false,
+        }))
+    }
+}
+
+impl Drop for FakeAudio {
+    fn drop(&mut self) {
+        self.world.note("audio stop");
+    }
+}
+
 pub fn media(world: &World) -> Media {
     let (screens, encoders, inputs) = (world.clone(), world.clone(), world.clone());
+    let speakers = world.clone();
     Media {
+        audio: Some(Box::new(move || {
+            speakers.note("audio start");
+            Ok(Box::new(FakeAudio {
+                world: speakers.clone(),
+                started: Instant::now(),
+                sent: 0,
+                chunk: Vec::new(),
+            }) as Box<dyn AudioCapture>)
+        })),
         capture: Box::new(move |request: &CaptureRequest| {
             if request.display_id == "MISSING" {
                 return Err("no such display".into());
@@ -250,6 +312,32 @@ impl Viewer {
             ViewerEvent::Video(unit) if unit.keyframe == keyframe => Some(unit.clone()),
             _ => None,
         })
+    }
+
+    /// The next packet of sound and its timestamp.
+    pub fn audio(&self) -> (Vec<u8>, u32) {
+        self.wait("audio", |event| match event {
+            ViewerEvent::Audio {
+                opus,
+                rtp_timestamp,
+                ..
+            } => Some((opus.clone(), *rtp_timestamp)),
+            _ => None,
+        })
+    }
+
+    /// The offer that asks the host for sound.
+    pub fn offer_audio(&self) -> String {
+        self.driver
+            .query(|viewer| viewer.offer_audio().unwrap())
+            .unwrap()
+    }
+
+    pub fn answer(&self, sdp: &str) {
+        let sdp = sdp.to_owned();
+        self.driver
+            .query(move |viewer| viewer.handle_answer(&sdp).unwrap())
+            .unwrap();
     }
 
     pub fn message(&self, wanted: &HostMessage) {

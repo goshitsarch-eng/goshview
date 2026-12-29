@@ -3,6 +3,8 @@
 use std::os::unix::fs::MetadataExt;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use goshview_audio::AudioCapture;
+use goshview_audio::pipewire::PipeWireCapture;
 use goshview_capture::wlr::WlrCapture;
 use goshview_capture::{CaptureOptions, Compositor};
 use goshview_codec::Encoder;
@@ -158,6 +160,9 @@ impl Desktop for LinuxDesktop {
                 let encoder = Encoder::new(*config).map_err(BoxError::from)?;
                 Ok(Box::new(encoder) as Box<dyn VideoEncoder>)
             }),
+            audio: Some(Box::new(|| {
+                Ok(Box::new(PipeWireCapture::start()?) as Box<dyn AudioCapture>)
+            })),
             input: Some(Box::new(move || {
                 let input = WaylandInput::new(Some(&output))?;
                 Ok(Box::new(Input(input)) as Box<dyn Injector>)

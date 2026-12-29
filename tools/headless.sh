@@ -8,6 +8,10 @@
 # A toolbox container shares the host's Wayland socket, session bus, PipeWire
 # and runtime directory, so never run capture or input code without this.
 # It does not isolate /dev/uinput or /dev/dri: tests must not open uinput.
+#
+# The sound cards in /dev/snd and the system bus (Bluetooth) are shared too, so
+# the private PipeWire runs without any hardware monitor. Its only output is a
+# null sink, and it reads none of your configuration or saved volumes.
 set -eu
 
 if [ "${1:-}" != "--inside" ]; then
@@ -33,6 +37,10 @@ CONF
     env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY -u SWAYSOCK -u I3SOCK \
         -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS \
         -u PIPEWIRE_REMOTE -u PULSE_SERVER -u XAUTHORITY -u LIBEI_SOCKET \
+        -u PIPEWIRE_RUNTIME_DIR -u PIPEWIRE_CONFIG_DIR -u PIPEWIRE_CONFIG_PREFIX \
+        -u PIPEWIRE_CONFIG_NAME -u WIREPLUMBER_CONFIG_DIR -u WIREPLUMBER_DATA_DIR \
+        XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state" \
+        DBUS_SYSTEM_BUS_ADDRESS="unix:path=$runtime/no-system-bus" \
         XDG_RUNTIME_DIR="$runtime" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
         WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
         dbus-run-session --config-file="$runtime/bus.conf" -- "$0" --inside "$@" || status=$?
@@ -71,10 +79,25 @@ export GOSHVIEW_HEADLESS=1
 export SWAYSOCK="$XDG_RUNTIME_DIR/$sock"
 
 if command -v pipewire >/dev/null; then
+    # The speakers: tests play into this sink and capture what it plays.
+    mkdir -p "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d"
+    cat >"$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/speakers.conf" <<CONF
+context.objects = [
+    { factory = adapter
+      args = {
+          factory.name = support.null-audio-sink
+          node.name = headless-speakers
+          media.class = Audio/Sink
+          audio.position = [ FL FR ]
+      }
+    }
+]
+CONF
     pipewire >"$XDG_RUNTIME_DIR/pipewire.log" 2>&1 &
     pids="$pids $!"
     if command -v wireplumber >/dev/null; then
-        wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
+        # The default profile would open the real sound cards and Bluetooth.
+        wireplumber --profile=policy >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
         pids="$pids $!"
     fi
     sleep 0.3

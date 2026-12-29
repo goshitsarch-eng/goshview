@@ -1,6 +1,7 @@
 //! What the signaling server asks of this host: sessions, and through a
 //! [`Desktop`] the parts that differ between systems.
 
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Instant;
@@ -30,7 +31,8 @@ pub trait Desktop: Send + Sync + 'static {
     /// The displays that can be captured.
     fn displays(&self) -> Vec<api::Display>;
 
-    /// Capture, encoding and input for a session starting on `display_id`.
+    /// Capture, encoding, sound and input for a session starting on
+    /// `display_id`.
     fn media(&self, display_id: &str) -> Media;
 
     fn create_virtual_display(&self, size: VirtualDisplaySize) -> Result<api::Display, Error> {
@@ -119,6 +121,7 @@ impl<D: Desktop> HostBackend<D> {
             client_max: offer.max_size.unwrap_or_default(),
             show_cursor: offer.show_cursor,
             h264_profile: h264_profile(&negotiated.h264_profile_level_id),
+            audio: offer.audio,
         };
         Ok((
             answer,
@@ -167,6 +170,7 @@ impl<D: Desktop> Backend for HostBackend<D> {
                 fps: AtomicU32::new(prepared.settings.fps),
                 prepared: Mutex::new(Some(prepared)),
                 live: RwLock::default(),
+                host_addresses: offer.host_addresses,
                 state: Arc::new(Mutex::new(SessionState::Connecting)),
                 server: Arc::clone(&self.server),
             }),
@@ -203,6 +207,8 @@ struct ViewerHandle {
     prepared: Mutex<Option<Prepared>>,
     /// Written only to start and to close.
     live: RwLock<Option<MediaSession>>,
+    /// The ICE candidates of every answer to this viewer.
+    host_addresses: Vec<IpAddr>,
     state: Arc<Mutex<SessionState>>,
     server: Arc<OnceLock<ServerHandle>>,
     max_bitrate_bps: AtomicU32,
@@ -301,6 +307,14 @@ impl Session for ViewerHandle {
             error: status.error.unwrap_or_default(),
             network_path: None,
         }
+    }
+
+    fn add_audio(&self, sdp: &str) -> Result<String, Error> {
+        let live = self.live();
+        let media = live.as_ref().ok_or_else(Error::session_closed)?;
+        media
+            .add_audio(sdp, &self.host_addresses)
+            .map_err(|detail| Error::bad_request("Audio renegotiation failed").with_detail(detail))
     }
 
     fn update_stream(&self, update: StreamUpdate) -> Result<(), Error> {

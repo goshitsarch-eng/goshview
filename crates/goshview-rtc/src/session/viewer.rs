@@ -3,7 +3,8 @@
 //! [`ViewerSession::new`] produces an offer. Pass the host's answer to
 //! [`handle_answer`](ViewerSession::handle_answer), then feed in datagrams,
 //! call [`pump`](ViewerSession::pump) and drain
-//! [`poll_event`](ViewerSession::poll_event).
+//! [`poll_event`](ViewerSession::poll_event). A session offered without audio
+//! can add it later with [`offer_audio`](ViewerSession::offer_audio).
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -104,6 +105,12 @@ pub struct ViewerSession {
     /// The SSRC our RTCP is sent from.
     ssrc: u32,
     audio_wanted: bool,
+    /// What a later offer is written from.
+    codecs: Vec<OfferCodec>,
+    candidates: Vec<SocketAddr>,
+    session_version: u32,
+    /// A later offer is waiting for its answer.
+    reoffered: bool,
     video: Option<VideoStream>,
     audio: Option<AudioStream>,
     twcc: TwccFeedbackGenerator,
@@ -112,6 +119,17 @@ pub struct ViewerSession {
     rtt_ms: f64,
     last_report_us: u64,
     events: VecDeque<ViewerEvent>,
+}
+
+/// The stream an answer says audio will arrive on, if any.
+fn audio_stream(answer: &Answer) -> Option<AudioStream> {
+    answer.audio.as_ref().map(|audio| AudioStream {
+        pt: audio.pt,
+        ssrc: audio.ssrc,
+        jitter: JitterBuffer::new(JitterConfig::audio()),
+        reception: ReceptionStats::new(48_000),
+        next_seq: None,
+    })
 }
 
 impl ViewerSession {
@@ -123,20 +141,15 @@ impl ViewerSession {
     ) -> Result<(Self, String), SessionError> {
         let identity = Identity::generate()?;
         let link = Link::new(Agent::Controlling, identity, config.tailscale_only);
-        let offer = create_offer(&OfferParams {
-            ice_ufrag: &link.local_ufrag,
-            ice_pwd: &link.local_pwd,
-            fingerprint: link.fingerprint(),
-            candidates,
-            video_codecs: &config.codecs,
-            audio: config.audio,
-            session_version: 2,
-        })?;
         let ssrc = random_u32().max(1);
         let session = Self {
             link,
             ssrc,
             audio_wanted: config.audio,
+            codecs: config.codecs.clone(),
+            candidates: candidates.to_vec(),
+            session_version: 2,
+            reoffered: false,
             video: None,
             audio: None,
             twcc: TwccFeedbackGenerator::new(ssrc, 0),
@@ -146,13 +159,54 @@ impl ViewerSession {
             last_report_us: 0,
             events: VecDeque::new(),
         };
+        let offer = session.offer()?;
         Ok((session, offer))
     }
 
-    /// Applies the host's answer and starts connecting.
+    fn offer(&self) -> Result<String, SessionError> {
+        Ok(create_offer(&OfferParams {
+            ice_ufrag: &self.link.local_ufrag,
+            ice_pwd: &self.link.local_pwd,
+            fingerprint: self.link.fingerprint(),
+            candidates: &self.candidates,
+            video_codecs: &self.codecs,
+            audio: self.audio_wanted,
+            session_version: self.session_version,
+        })?)
+    }
+
+    /// Writes a new offer that asks for audio, for a session set up without it.
+    /// Send it to the host and pass the answer to
+    /// [`handle_answer`](Self::handle_answer). Video and the data channels
+    /// carry on meanwhile. The first answer must have been applied.
+    pub fn offer_audio(&mut self) -> Result<String, SessionError> {
+        if self.video.is_none() {
+            return Err(SessionError::NotConnected);
+        }
+        self.audio_wanted = true;
+        self.session_version += 1;
+        let offer = self.offer()?;
+        self.reoffered = true;
+        Ok(offer)
+    }
+
+    /// Takes up the audio of the answer to a later offer.
+    fn handle_reanswer(&mut self, answer_sdp: &str) -> Result<(), SessionError> {
+        if !self.reoffered {
+            return Err(SessionError::AlreadyNegotiated);
+        }
+        let answer = Answer::parse(answer_sdp)?;
+        self.reoffered = false;
+        if self.audio.is_none() {
+            self.audio = audio_stream(&answer);
+        }
+        Ok(())
+    }
+
+    /// Applies the host's answer, and on the first one starts connecting.
     pub fn handle_answer(&mut self, answer_sdp: &str) -> Result<(), SessionError> {
         if self.video.is_some() {
-            return Err(SessionError::AlreadyNegotiated);
+            return self.handle_reanswer(answer_sdp);
         }
         let answer = Answer::parse(answer_sdp)?;
         // We offer actpass: a passive host leaves the client role to us.
@@ -183,17 +237,7 @@ impl ViewerSession {
             twcc_ext_id: video.twcc_ext_id,
             receiver: VideoReceiver::new(config),
         });
-        self.audio = answer
-            .audio
-            .as_ref()
-            .filter(|_| self.audio_wanted)
-            .map(|audio| AudioStream {
-                pt: audio.pt,
-                ssrc: audio.ssrc,
-                jitter: JitterBuffer::new(JitterConfig::audio()),
-                reception: ReceptionStats::new(48_000),
-                next_seq: None,
-            });
+        self.audio = audio_stream(&answer).filter(|_| self.audio_wanted);
         self.data = answer.data_channel.as_ref().map(|dc| {
             DataChannel::new(
                 dtls_role == Role::Client,

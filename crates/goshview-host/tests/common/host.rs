@@ -112,10 +112,20 @@ impl Host {
 
     /// Offers a session and connects to the answer.
     pub fn view(&self, client: &str, display: &str) -> (String, Viewer) {
+        self.view_with(client, display, &ViewerConfig::default(), false)
+    }
+
+    /// Like [`view`](Self::view), saying whether to send sound.
+    pub fn view_with(
+        &self,
+        client: &str,
+        display: &str,
+        config: &ViewerConfig,
+        audio: bool,
+    ) -> (String, Viewer) {
         let socket = Socket::bind().unwrap();
         let candidate = SocketAddr::from((Ipv4Addr::LOCALHOST, socket.port().unwrap()));
-        let (mut session, offer) =
-            ViewerSession::new(&ViewerConfig::default(), &[candidate]).unwrap();
+        let (mut session, offer) = ViewerSession::new(config, &[candidate]).unwrap();
         let (status, reply) = self.request(
             "POST",
             "/api/offer",
@@ -125,6 +135,7 @@ impl Host {
                 "fps": 60,
                 "clientId": client,
                 "showCursor": true,
+                "audio": audio,
             })),
         );
         assert_eq!(status, 200, "{reply}");

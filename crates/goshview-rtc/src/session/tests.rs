@@ -407,6 +407,66 @@ fn renegotiation_keeps_the_stream() {
 }
 
 #[test]
+fn audio_can_be_added_to_a_running_session() {
+    let now = Instant::now();
+    let silent = ViewerConfig {
+        audio: false,
+        ..ViewerConfig::default()
+    };
+    let (viewer, offer) = ViewerSession::new(&silent, &[viewer_addr()]).unwrap();
+    let (host, answer) = HostSession::new(
+        &HostConfig::default(),
+        &offer,
+        host_addr().port(),
+        &[host_addr().ip()],
+        now,
+    )
+    .unwrap();
+    let mut pair = Pair {
+        host,
+        viewer,
+        offer,
+        network: Network::default(),
+        now,
+        host_events: Vec::new(),
+        viewer_events: Vec::new(),
+    };
+    // Nothing to renegotiate yet.
+    assert!(pair.viewer.offer_audio().is_err());
+    pair.viewer.handle_answer(&answer).unwrap();
+    pair.connect();
+    assert_eq!(pair.host.stats().audio_pt, None);
+    pair.host.send_audio(&[0xfc, 1], 0).unwrap();
+    pair.run(100);
+
+    let offer = pair.viewer.offer_audio().unwrap();
+    let answer = pair.host.renegotiate(&offer, &[host_addr().ip()]).unwrap();
+    pair.viewer.handle_answer(&answer).unwrap();
+    assert!(pair.viewer.handle_answer(&answer).is_err());
+    assert!(pair.host.stats().audio_pt.is_some());
+
+    for i in 0..5 {
+        pair.host
+            .send_audio(&[0xfc, i], u32::from(i) * 960)
+            .unwrap();
+        pair.run(20);
+    }
+    pair.run(100);
+    let heard: Vec<u8> = pair
+        .viewer_events
+        .iter()
+        .filter_map(|e| match e {
+            ViewerEvent::Audio { opus, .. } => Some(opus[1]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, [0, 1, 2, 3, 4]);
+    // Video is undisturbed.
+    let sent = pair.stream(5);
+    assert_eq!(pair.frames(), sent);
+}
+
+#[test]
 fn h265_is_negotiated_when_preferred() {
     let (mut viewer, offer) = ViewerSession::new(
         &ViewerConfig {

@@ -1,0 +1,15 @@
+[package]
+name = "goshview-audio"
+description = "Capture of what the computer is playing, for the goshview host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+goshview-media = { path = "../goshview-media" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.9"
+rustix = { version = "1.1", features = ["time"] }
