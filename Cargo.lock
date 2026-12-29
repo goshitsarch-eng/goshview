@@ -527,6 +527,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "goshview-client"
+version = "0.1.0"
+dependencies = [
+ "goshview-host",
+ "goshview-media",
+ "goshview-proto",
+ "goshview-rtc",
+ "goshview-server",
+ "if-addrs",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "goshview-codec"
 version = "0.1.0"
 dependencies = [

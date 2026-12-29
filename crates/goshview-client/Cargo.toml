@@ -1,0 +1,21 @@
+[package]
+name = "goshview-client"
+description = "The viewer's connection to a goshview or TailRemote host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+goshview-proto = { path = "../goshview-proto" }
+goshview-rtc = { workspace = true }
+if-addrs = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+goshview-host = { path = "../goshview-host" }
+goshview-media = { path = "../goshview-media" }
+goshview-server = { path = "../goshview-server" }
