@@ -1,8 +1,13 @@
-//! H.264 decoding for the viewer: on the GPU where that works, through VA-API
-//! on Linux and VideoToolbox on macOS, and otherwise with OpenH264.
+//! Decoding for the viewer. H.264 is decoded on the GPU where that works,
+//! through VA-API on Linux and VideoToolbox on macOS, and otherwise with
+//! OpenH264. H.265 is decoded on the GPU through VA-API or not at all.
 
 use std::error::Error;
 use std::fmt;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use goshview_media::Codec;
 
 use yuv::{
     YuvBiPlanarImage, YuvConversionMode, YuvPlanarImage, YuvRange, YuvStandardMatrix,
@@ -10,7 +15,7 @@ use yuv::{
 };
 
 use crate::ffi::openh264_decode::{self, Failure, Planes};
-use crate::hardware;
+use crate::{hardware, hardware_hevc};
 
 /// Why nothing could be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +27,8 @@ pub enum DecodeError {
     Stream(i32),
     /// The library returned a picture that makes no sense.
     Picture,
+    /// Nothing here decodes this stream. It is H.265, and H.264 would do.
+    Unsupported,
 }
 
 impl fmt::Display for DecodeError {
@@ -30,6 +37,7 @@ impl fmt::Display for DecodeError {
             Self::Unavailable => f.write_str("libopenh264 is needed to show the video"),
             Self::Stream(state) => write!(f, "the video stream is damaged (state {state:#x})"),
             Self::Picture => f.write_str("the decoder returned an impossible picture"),
+            Self::Unsupported => f.write_str("this computer cannot decode the host's H.265"),
         }
     }
 }
@@ -226,6 +234,18 @@ pub struct Decoder(Backend);
 enum Backend {
     Hardware(Box<hardware::Decoder>),
     Software(openh264_decode::Decoder),
+    Hevc(Box<hardware_hevc::Decoder>),
+}
+
+/// An H.265 stream turned out to be more than the GPU's decoder does.
+static H265_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Whether to ask hosts for H.265: a GPU here decodes it, and has not since
+/// failed to.
+pub fn decodes_h265() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    let found = || std::env::var_os(SOFTWARE_ONLY).is_none() && hardware_hevc::available();
+    *FOUND.get_or_init(found) && !H265_FAILED.load(Ordering::Relaxed)
 }
 
 /// Set to anything, it keeps [`Decoder::new`] off the GPU.
@@ -241,6 +261,19 @@ impl Decoder {
         Self::software()
     }
 
+    /// A decoder for streams of `codec`.
+    pub fn for_codec(codec: Codec) -> Result<Self, DecodeError> {
+        match codec {
+            Codec::H264 => Self::new(),
+            Codec::H265 => hardware_hevc::Decoder::new()
+                .map(|decoder| Self(Backend::Hevc(Box::new(decoder))))
+                .ok_or_else(|| {
+                    H265_FAILED.store(true, Ordering::Relaxed);
+                    DecodeError::Unsupported
+                }),
+        }
+    }
+
     /// A decoder that does not touch the GPU.
     pub fn software() -> Result<Self, DecodeError> {
         openh264_decode::Decoder::new()
@@ -250,13 +283,14 @@ impl Decoder {
 
     /// Whether pictures are being decoded on the GPU.
     pub fn is_hardware(&self) -> bool {
-        matches!(self.0, Backend::Hardware(_))
+        matches!(self.0, Backend::Hardware(_) | Backend::Hevc(_))
     }
 
     /// Forgets a damaged stream, to start again at a keyframe.
     pub fn reset(&mut self) -> Result<(), DecodeError> {
         match &mut self.0 {
             Backend::Hardware(decoder) => decoder.reset(),
+            Backend::Hevc(decoder) => decoder.reset(),
             // A decoder that failed is not trusted to carry on.
             Backend::Software(_) => *self = Self::software()?,
         }
@@ -279,28 +313,41 @@ impl Decoder {
                 }
             }
         }
-        match &mut self.0 {
-            Backend::Hardware(decoder) => {
-                let frame = &decoder.frame;
-                Ok(Some(Picture {
-                    width: frame.width,
-                    height: frame.height,
-                    y: &frame.y,
-                    y_stride: frame.width,
-                    chroma: Chroma::Interleaved {
-                        uv: &frame.uv,
-                        stride: frame.width,
-                    },
-                }))
+        if let Backend::Hevc(decoder) = &mut self.0 {
+            match decoder.decode(access_unit) {
+                Ok(false) => return Ok(None),
+                Ok(true) => {}
+                Err(hardware::Error::Damaged) => return Err(DecodeError::Stream(0)),
+                Err(hardware::Error::Unable(why)) => {
+                    eprintln!("goshview: H.265 cannot be decoded here: {why}");
+                    H265_FAILED.store(true, Ordering::Relaxed);
+                    return Err(DecodeError::Unsupported);
+                }
             }
-            Backend::Software(decoder) => Ok(decoder.decode(access_unit)?.map(Picture::from)),
         }
+        let frame = match &mut self.0 {
+            Backend::Hardware(decoder) => &decoder.frame,
+            Backend::Hevc(decoder) => &decoder.frame,
+            Backend::Software(decoder) => {
+                return Ok(decoder.decode(access_unit)?.map(Picture::from));
+            }
+        };
+        Ok(Some(Picture {
+            width: frame.width,
+            height: frame.height,
+            y: &frame.y,
+            y_stride: frame.width,
+            chroma: Chroma::Interleaved {
+                uv: &frame.uv,
+                stride: frame.width,
+            },
+        }))
     }
 
     /// A picture still held back, once the stream has ended.
     pub fn flush(&mut self) -> Result<Option<Picture<'_>>, DecodeError> {
         match &mut self.0 {
-            Backend::Hardware(_) => Ok(None),
+            Backend::Hardware(_) | Backend::Hevc(_) => Ok(None),
             Backend::Software(decoder) => Ok(decoder.flush()?.map(Picture::from)),
         }
     }

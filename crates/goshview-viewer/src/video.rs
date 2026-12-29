@@ -165,7 +165,7 @@ fn decode(
                 shared.broken.store(true, Ordering::Release);
                 notify(VideoEvent::KeyframeNeeded);
             }
-            Err(error @ DecodeError::Unavailable) => {
+            Err(error @ (DecodeError::Unavailable | DecodeError::Unsupported)) => {
                 notify(VideoEvent::Failed(error.to_string()));
                 return;
             }

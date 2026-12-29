@@ -9,6 +9,8 @@ use std::ptr::NonNull;
 
 use libloading::Library;
 
+pub(crate) mod hevc;
+
 pub(crate) const PROFILE_H264_MAIN: c_int = 6;
 pub(crate) const PROFILE_H264_HIGH: c_int = 7;
 pub(crate) const PROFILE_H264_CONSTRAINED_BASELINE: c_int = 13;
@@ -535,6 +537,12 @@ impl Display {
                 buffers,
             )?;
         }
+        self.submit(session, target, buffers)
+    }
+
+    /// Hands the driver the buffers of one picture, to decode into surface
+    /// number `target`.
+    fn submit(&self, session: &Session, target: usize, buffers: &mut [u32]) -> Result<(), Failed> {
         let handle = self.handle.as_ptr();
         // SAFETY: the context and surface are this session's.
         check(

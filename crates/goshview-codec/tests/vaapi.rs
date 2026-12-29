@@ -5,8 +5,9 @@
 //! Skipped, with a word of why, where no GPU encodes in a way the backend can
 //! use. `GOSHVIEW_REQUIRE_VAAPI_ENCODE=1` makes that a failure.
 //!
-//! Nothing here decodes HEVC; these tests read the stream's structure. To see
-//! the pictures, have `streams_for_another_decoder` write some out, decode
+//! One test decodes HEVC with this crate's own decoder, where there is a GPU
+//! for that; the others read the stream's structure. To see the pictures of
+//! another decoder, have `streams_for_another_decoder` write some out, decode
 //! them with something else and compare with the `source.i420` beside them:
 //!
 //! ```sh
@@ -455,6 +456,71 @@ fn h264_decodes_through_many_wraps_of_its_counts() {
         eprintln!(
             "vaapi H.264 profile {profile}: {COUNT} pictures decoded, luma PSNR mean {:.1} dB, worst {worst:.1} dB; the decoder held {held} back",
             total / COUNT as f64
+        );
+    }
+}
+
+/// Luma PSNR of a picture from this crate's own decoder against what went in.
+fn luma_psnr(picture: &goshview_codec::decode::Picture<'_>, source: &I420) -> f64 {
+    assert_eq!(
+        (picture.width(), picture.height()),
+        (source.width() as usize, source.height() as usize)
+    );
+    let error: u64 = picture
+        .y_rows()
+        .zip(source.y().chunks(source.y_stride()))
+        .flat_map(|(got, want)| got.iter().zip(want))
+        .map(|(&a, &b)| u64::from(a.abs_diff(b)).pow(2))
+        .sum();
+    let samples = (picture.width() * picture.height()) as f64;
+    10.0 * (255.0f64.powi(2) * samples / (error as f64).max(1e-9)).log10()
+}
+
+/// What the GPU encodes as HEVC, the viewer's decoder turns back into the
+/// pictures that went in: every one, in order, past the keyframe the encoder
+/// makes before its picture count wraps, and at a size that is cropped.
+#[test]
+fn hevc_from_the_gpu_decodes_to_what_went_in() {
+    use goshview_codec::decode;
+
+    let Some(_gpu) = turn(Codec::H265) else {
+        return;
+    };
+    if !decode::decodes_h265() {
+        eprintln!("skipping: nothing here decodes H.265");
+        return;
+    }
+    // The second is no whole number of blocks either way.
+    for (width, height, count) in [(640, 360, 2100), (1284, 722, 48)] {
+        let images = moving(width, height);
+        let frames: Vec<Buffer> = images.iter().map(Image::packed).collect();
+        let sources: Vec<I420> = images.iter().map(|i| i.i420(width, height)).collect();
+        let mut encoder = start(hevc(width, height, 3_000_000));
+        let mut decoder = decode::Decoder::for_codec(Codec::H265).expect("a decoder");
+        assert!(decoder.is_hardware());
+        let (mut worst, mut total, mut keyframes) = (f64::INFINITY, 0.0, 0);
+        for index in 0..count {
+            // One asked for part of the way, as a viewer that lost a packet does.
+            let packet = encode(&mut encoder, &frames[index % 16], index as u32, index == 30);
+            keyframes += usize::from(packet.keyframe);
+            let picture = decoder
+                .decode(&packet.data)
+                .unwrap_or_else(|error| panic!("{width}x{height} frame {index}: {error}"))
+                .unwrap_or_else(|| panic!("{width}x{height} frame {index}: held back"));
+            let quality = luma_psnr(&picture, &sources[index % 16]);
+            let other = luma_psnr(&picture, &sources[(index + 15) % 16]);
+            assert!(
+                quality > 30.0 && quality > other + 3.0,
+                "{width}x{height} frame {index}: {quality:.1} dB, {other:.1} dB against its neighbour"
+            );
+            worst = worst.min(quality);
+            total += quality;
+        }
+        // The first, the one asked for, and one before each wrap of the count.
+        assert_eq!(keyframes, 2 + count / 2040, "{width}x{height}");
+        eprintln!(
+            "vaapi HEVC {width}x{height}: {count} pictures decoded on the GPU, luma PSNR mean {:.1} dB, worst {worst:.1} dB",
+            total / count as f64
         );
     }
 }

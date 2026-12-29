@@ -55,6 +55,11 @@ mod h264;
     path = "hardware_none.rs"
 )]
 mod hardware;
+// Parsed for the VA-API decoder too.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod h265;
+#[cfg_attr(not(target_os = "linux"), path = "hevc_none.rs")]
+mod hardware_hevc;
 mod software;
 #[cfg(target_os = "linux")]
 mod vaapi;

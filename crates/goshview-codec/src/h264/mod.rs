@@ -54,6 +54,7 @@ pub struct Bits<'a> {
     current: u8,
     left: u32,
     read: usize,
+    skipped: u32,
 }
 
 impl<'a> Bits<'a> {
@@ -65,12 +66,18 @@ impl<'a> Bits<'a> {
             current: 0,
             left: 0,
             read: 0,
+            skipped: 0,
         }
     }
 
     /// Bits read so far, not counting the ones stepped over.
     pub fn position(&self) -> usize {
         self.read
+    }
+
+    /// How many bytes were stepped over.
+    pub fn skipped(&self) -> u32 {
+        self.skipped
     }
 
     fn byte(&mut self) -> Result<u8, Fault> {
@@ -85,6 +92,7 @@ impl<'a> Bits<'a> {
             if self.zeros >= 2 && byte == 3 {
                 byte = self.byte()?;
                 self.zeros = 0;
+                self.skipped += 1;
             }
             self.zeros = if byte == 0 { self.zeros + 1 } else { 0 };
             self.current = byte;
@@ -123,13 +131,13 @@ impl<'a> Bits<'a> {
     }
 
     /// An unsigned number that must not be over `limit`.
-    fn at_most(&mut self, limit: u32) -> Result<u32, Fault> {
+    pub(crate) fn at_most(&mut self, limit: u32) -> Result<u32, Fault> {
         let value = self.ue()?;
         (value <= limit).then_some(value).ok_or(Fault::Damaged)
     }
 
     /// Whether anything but the closing one and its zeros is left.
-    fn more_data(&self) -> bool {
+    pub(crate) fn more_data(&self) -> bool {
         let mut rest = self.clone();
         match rest.bit() {
             Ok(0) => true,
@@ -139,7 +147,7 @@ impl<'a> Bits<'a> {
     }
 }
 
-fn require(met: bool, what: &'static str) -> Result<(), Fault> {
+pub(crate) fn require(met: bool, what: &'static str) -> Result<(), Fault> {
     met.then_some(()).ok_or(Fault::Unsupported(what))
 }
 
