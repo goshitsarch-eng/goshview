@@ -46,6 +46,21 @@ tree as the reference until the Rust replacement for it is proven.
 - Stage 2: done. The exit test passes, including H.265 and repair of lost
   packets; rerun it with `crates/goshview-rtc/tests/c_host/run.sh`.
 
+- Stage 3: a viewer can connect to `goshview-host` on sway and see, control
+  and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`).
+
+Not yet done in the Linux host, compared with the C:
+
+- KDE and GNOME. Capture and input use wlroots protocols; the desktop portals
+  and PipeWire capture are not ported. Hyprland is only tested against a
+  stand-in `hyprctl`.
+- Audio.
+- Hardware encoding (VA-API, NVENC), H.265, HDR and DMA-BUF capture.
+- File transfer, drag and drop, and sending the host's clipboard to viewers.
+- Screen lock detection and remote unlock, sleep inhibition, stylus input,
+  text-focus reports and the Omarchy theme.
+- Rotated displays are captured sideways.
+
 Not yet done in the engine:
 
 - SRTP and SCTP keys are not wiped from memory when a session ends, as the C
