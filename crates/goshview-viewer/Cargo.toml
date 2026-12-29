@@ -1,0 +1,31 @@
+[package]
+name = "goshview-viewer"
+description = "Sees and controls a computer shared by a goshview or TailRemote host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "goshview"
+path = "src/main.rs"
+
+[dependencies]
+futures = "0.3"
+getrandom = { workspace = true }
+goshview-client = { path = "../goshview-client" }
+goshview-codec = { path = "../goshview-codec" }
+goshview-proto = { path = "../goshview-proto" }
+goshview-rtc = { workspace = true }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
+image = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-client = "0.31"

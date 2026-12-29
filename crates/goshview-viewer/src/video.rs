@@ -1,0 +1,137 @@
+//! Turns the access units of a session into pictures, on a thread of its own.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use goshview_codec::decode::{DecodeError, Decoder};
+use goshview_rtc::rtp::AccessUnit;
+
+/// Access units waiting to be decoded before the decoder is judged too slow.
+const QUEUE: usize = 30;
+
+/// A picture ready to draw: blue, green, red, alpha.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// What the decoder tells the application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoEvent {
+    /// A newer picture is waiting in [`Video::take`].
+    Picture,
+    /// Nothing more can be shown until the host sends a keyframe.
+    KeyframeNeeded,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Only the newest picture: one that was never drawn is not worth keeping.
+    newest: Mutex<Option<Picture>>,
+    /// A unit was dropped, so the next one that helps is a keyframe.
+    broken: AtomicBool,
+}
+
+/// The decoding thread. It ends when this is dropped.
+#[derive(Clone)]
+pub struct Video {
+    units: SyncSender<AccessUnit>,
+    shared: Arc<Shared>,
+    notify: Arc<dyn Fn(VideoEvent) + Send + Sync>,
+}
+
+impl Video {
+    pub fn start(notify: impl Fn(VideoEvent) + Send + Sync + 'static) -> std::io::Result<Self> {
+        let (units, inbox) = mpsc::sync_channel::<AccessUnit>(QUEUE);
+        let shared = Arc::new(Shared::default());
+        let notify: Arc<dyn Fn(VideoEvent) + Send + Sync> = Arc::new(notify);
+        let (state, report) = (Arc::clone(&shared), Arc::clone(&notify));
+        thread::Builder::new()
+            .name("video-decode".into())
+            .spawn(move || decode(inbox.iter(), &state, &*report))?;
+        Ok(Self {
+            units,
+            shared,
+            notify,
+        })
+    }
+
+    /// Queues one access unit. Never blocks.
+    pub fn push(&self, unit: AccessUnit) {
+        if matches!(self.units.try_send(unit), Err(TrySendError::Full(_)))
+            && !self.shared.broken.swap(true, Ordering::AcqRel)
+        {
+            (self.notify)(VideoEvent::KeyframeNeeded);
+        }
+    }
+
+    /// The newest picture, if there is one not yet taken.
+    pub fn take(&self) -> Option<Picture> {
+        self.shared
+            .newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+fn decode(
+    units: impl Iterator<Item = AccessUnit>,
+    shared: &Shared,
+    notify: &(dyn Fn(VideoEvent) + Send + Sync),
+) {
+    let mut decoder = None;
+    for unit in units {
+        if shared.broken.load(Ordering::Acquire) {
+            if !unit.keyframe {
+                continue;
+            }
+            shared.broken.store(false, Ordering::Release);
+            // A decoder that failed is not trusted to carry on.
+            decoder = None;
+        }
+        let active = match &mut decoder {
+            Some(active) => active,
+            None => match Decoder::new() {
+                Ok(new) => decoder.insert(new),
+                Err(error) => {
+                    notify(VideoEvent::Failed(error.to_string()));
+                    return;
+                }
+            },
+        };
+        match active.decode(&unit.data) {
+            Ok(Some(picture)) => {
+                let mut bgra = Vec::new();
+                picture.to_bgra(&mut bgra);
+                let picture = Picture {
+                    width: picture.width() as u32,
+                    height: picture.height() as u32,
+                    bgra,
+                };
+                let waiting = shared
+                    .newest
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .replace(picture);
+                // One notice covers however many pictures replace each other.
+                if waiting.is_none() {
+                    notify(VideoEvent::Picture);
+                }
+            }
+            Ok(None) => {}
+            Err(DecodeError::Stream(_) | DecodeError::Picture) => {
+                shared.broken.store(true, Ordering::Release);
+                notify(VideoEvent::KeyframeNeeded);
+            }
+            Err(error @ DecodeError::Unavailable) => {
+                notify(VideoEvent::Failed(error.to_string()));
+                return;
+            }
+        }
+    }
+}

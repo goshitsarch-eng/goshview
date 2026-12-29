@@ -32,6 +32,11 @@ impl OfferCodec {
     pub const H264_HIGH: Self = Self::H264 {
         profile_level_id: [0x64, 0x00, 0x34],
     };
+    /// H.264 Constrained Baseline, level 5.2. Decoders need not hold pictures
+    /// back to reorder them.
+    pub const H264_BASELINE: Self = Self::H264 {
+        profile_level_id: [0x42, 0xe0, 0x34],
+    };
     /// H.265 Main, level 5.2.
     pub const H265_MAIN: Self = Self::H265 {
         profile_id: 1,

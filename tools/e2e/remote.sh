@@ -1,0 +1,24 @@
+#!/bin/sh
+# The computer being controlled: a coloured background, the host, and a program
+# that reports the input it receives. Run by tools/e2e.sh.
+set -eu
+out=$1
+[ "${GOSHVIEW_HEADLESS:-}" = 1 ] || { echo "not a headless session" >&2; exit 1; }
+
+swaymsg -q 'output HEADLESS-1 bg #2a9d55 solid_color'
+# Quoted as one, or sway takes what follows a comma for a command of its own.
+swaymsg -q 'for_window [app_id="wev"] "floating enable, resize set 400 300, move position 100 100"'
+# Line by line, so that the log can be read while wev runs.
+stdbuf -oL wev >"$out/wev.log" 2>&1 &
+wev=$!
+# Direct mode, bound to loopback: nothing on the network can reach it.
+target/debug/goshview-host --direct --bind 127.0.0.1 --token E2E234 --no-serve \
+    --port 17442 >"$out/host.log" 2>&1 &
+host=$!
+trap 'kill "$host" "$wev" 2>/dev/null || true; wait 2>/dev/null || true' EXIT INT TERM
+
+i=0
+while [ ! -e "$out/done" ] && [ "$i" -lt 600 ]; do
+    i=$((i + 1))
+    sleep 0.2
+done

@@ -1,0 +1,52 @@
+//! `goshview`: see and control a computer shared by a goshview or TailRemote
+//! host.
+#![deny(unsafe_code)]
+
+mod app;
+mod config;
+mod input;
+mod keyboard;
+mod session;
+mod text;
+mod ui;
+mod video;
+
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+
+const HELP: &str = "\
+Usage: goshview [address]
+
+See and control another computer. The address is what its host prints, such as
+desk.tailnet.ts.net or http://192.168.1.5:7444/t/TOKEN.";
+
+fn main() {
+    let start = std::env::args().nth(1);
+    match start.as_deref() {
+        Some("-h" | "--help") => return println!("{HELP}"),
+        Some("-V" | "--version") => return println!("goshview {}", env!("CARGO_PKG_VERSION")),
+        _ => {}
+    }
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1100.), px(700.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("goshview".into()),
+                ..Default::default()
+            }),
+            app_id: Some("goshview".into()),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| app::Root::new(start, window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

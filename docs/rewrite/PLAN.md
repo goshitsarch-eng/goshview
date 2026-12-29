@@ -49,6 +49,25 @@ tree as the reference until the Rust replacement for it is proven.
 - Stage 3: a viewer can connect to `goshview-host` on sway and see, control
   and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`).
 
+- Stage 4: the viewer (`goshview`) connects, shows the host's picture, sends
+  pointer and keys, switches displays and passes clipboard text.
+  `tools/e2e.sh` drives it against `goshview-host`, each in its own headless
+  compositor.
+
+Not yet done in the viewer:
+
+- Sound.
+- Shortcuts the local compositor takes for itself, such as Super or Alt+Tab,
+  do not reach the host.
+- Off Wayland, keys are guessed from their names as if the layout were US.
+  Virtual keyboards with keymaps of their own would send wrong keys anywhere.
+- Text from input methods, pointer lock, and file transfer.
+- Hiding the local pointer: GPUI has no such cursor style.
+- It has only run on headless sway, not on KDE or GNOME.
+
+Tokens of remembered hosts are kept unencrypted in
+`~/.config/goshview/viewer.json`, readable by its owner only.
+
 Not yet done in the Linux host, compared with the C:
 
 - KDE and GNOME. Capture and input use wlroots protocols; the desktop portals
@@ -71,7 +90,7 @@ Not yet done in the engine:
 
 ## Viewer findings
 
-Checked with a throwaway GPUI 0.3 program in the headless compositor:
+About GPUI 0.3:
 
 - Video can be shown by painting a new `RenderImage` (B, G, R, A) per frame
   and releasing the previous one with `Window::drop_image`.
@@ -86,7 +105,8 @@ Checked with a throwaway GPUI 0.3 program in the headless compositor:
 ## Testing limits
 
 Capture and input tests run inside `tools/headless.sh`, a private compositor,
-so they cannot reach the desktop of the person running them.
+so they cannot reach the desktop of the person running them. Its PipeWire has no
+hardware monitor: a container may share the machine's sound cards.
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified

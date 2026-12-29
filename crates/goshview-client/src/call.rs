@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use goshview_proto::api;
 use goshview_proto::input::ViewerMessage;
+use goshview_rtc::sdp::OfferCodec;
 use goshview_rtc::session::driver::{Driver, Socket};
 use goshview_rtc::session::{SessionError, ViewerConfig, ViewerEvent, ViewerSession, ViewerStats};
 
@@ -101,9 +102,9 @@ impl Call {
             return Err(Error::Unreachable(why.into()));
         }
         let config = ViewerConfig {
+            codecs: vec![OfferCodec::H264_BASELINE],
             audio: options.audio,
             tailscale_only: route == Route::Tailnet,
-            ..ViewerConfig::default()
         };
         let (mut session, offer) = ViewerSession::new(&config, &candidates)?;
         let answer = host.offer(&api::OfferRequest {
