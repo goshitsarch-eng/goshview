@@ -64,9 +64,13 @@ tree as the reference until the Rust replacement for it is proven.
   compositor with its own PipeWire.
 
   Against the original hosts: the same checks passed by hand with the Linux C
-  host in direct network mode. Status replies from Windows and macOS hosts are
-  read correctly, but no session with either, and none over Tailscale, has been
-  confirmed.
+  host in direct network mode. Over Tailscale, watch-only sessions with a macOS
+  and a Windows host decoded every frame and received sound. Input, clipboard
+  and display switching are not yet confirmed against either.
+
+  Windows and macOS hosts are stricter than the Linux one: they need an `Origin`
+  header on every change, and Windows rejects a whole number written with a
+  decimal point. Test requests against their sources, not only the C host.
 
 Not yet done in the viewer:
 
