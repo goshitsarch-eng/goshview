@@ -5,7 +5,6 @@
 //! it stops, the last one is repeated a few times at growing intervals
 //! (`settle` frames), and then nothing arrives until something changes.
 
-mod pacing;
 mod session;
 mod shm;
 

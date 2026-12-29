@@ -19,6 +19,7 @@ goshview-server = { path = "../goshview-server" }
 [target.'cfg(target_os = "linux")'.dependencies]
 goshview-capture = { path = "../goshview-capture" }
 goshview-codec = { path = "../goshview-codec" }
+goshview-portal = { path = "../goshview-portal" }
 ctrlc = { version = "3.5", features = ["termination"] }
 
 [dev-dependencies]

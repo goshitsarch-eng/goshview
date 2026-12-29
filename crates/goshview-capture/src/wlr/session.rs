@@ -21,11 +21,11 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
 };
 
-use super::pacing::{Pacer, Settle};
 use super::shm::Mapping;
 use super::{Picture, Shared, lock};
 use crate::compositor::CursorHide;
 use crate::outputs::Outputs;
+use crate::pacing::{Pacer, Settle};
 use crate::{Compositor, Error};
 
 /// One buffer for the compositor to write, one with the newest frame and one

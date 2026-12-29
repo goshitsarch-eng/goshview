@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 cargo test --workspace
-for crate in goshview-audio goshview-capture goshview-input goshview-host; do
+for crate in goshview-audio goshview-capture goshview-input goshview-portal goshview-host; do
     tools/headless.sh cargo test -p "$crate" -- --include-ignored
 done
 # The viewer against the host, each in its own session.

@@ -1,4 +1,7 @@
 //! When to ask for the next frame, and when to repeat the last one.
+//!
+//! Shared by every capture, so that a still screen is treated the same however
+//! it is captured.
 
 use std::time::{Duration, Instant};
 
@@ -23,7 +26,7 @@ const SLACK: Duration = Duration::from_millis(2);
 
 /// Holds frames to a maximum rate.
 #[derive(Debug)]
-pub(crate) struct Pacer {
+pub struct Pacer {
     fps: u32,
     /// When the next frame belongs on an ideal schedule at `fps`.
     next: Option<Instant>,
@@ -72,7 +75,7 @@ impl Pacer {
 
 /// The repeats that follow the last change of the screen.
 #[derive(Debug)]
-pub(crate) struct Settle {
+pub struct Settle {
     left: usize,
     last: Instant,
     /// Repeat at once, whether or not the screen is still.

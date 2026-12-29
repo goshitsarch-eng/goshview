@@ -1,0 +1,25 @@
+[package]
+name = "goshview-portal"
+description = "Screen capture and input through xdg-desktop-portal, for KDE Plasma and GNOME"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+goshview-capture = { path = "../goshview-capture" }
+goshview-input = { path = "../goshview-input" }
+goshview-media = { path = "../goshview-media" }
+goshview-proto = { path = "../goshview-proto" }
+futures-core = "0.3"
+pipewire = "0.10"
+reis = "0.7"
+rustix = { version = "1.1", features = ["event", "fs", "process", "time"] }
+serde = "1"
+xkbcommon = { version = "0.9", default-features = false }
+zbus = "6"
+
+# The tests' own video source drives the graph itself.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+pipewire = { version = "0.10", features = ["v0_3_34"] }

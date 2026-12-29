@@ -20,7 +20,7 @@ mod error;
 #[cfg(target_os = "linux")]
 mod keyboard;
 #[cfg(target_os = "linux")]
-mod keycodes;
+pub mod keycodes;
 #[cfg(target_os = "linux")]
 mod wayland;
 
@@ -30,6 +30,8 @@ pub use dispatch::Dispatcher;
 pub use clipboard::{Clipboard, Contents, MAX_CLIPBOARD_BYTES};
 #[cfg(target_os = "linux")]
 pub use error::Error;
+#[cfg(target_os = "linux")]
+pub use keyboard::find_key;
 #[cfg(target_os = "linux")]
 pub use wayland::WaylandInput;
 
