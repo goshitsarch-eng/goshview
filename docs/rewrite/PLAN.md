@@ -49,21 +49,23 @@ tree as the reference until the Rust replacement for it is proven.
 - Stage 3: a viewer can connect to `goshview-host` on sway and see, control
   and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`). It
   sends what the computer plays (`goshview-audio`,
-  `crates/goshview-host/tests/sound.rs`). The viewer does not play it yet, and
-  it has only been captured from a null sink, not from sound hardware.
+  `crates/goshview-host/tests/sound.rs`), so far only from a null sink, not from
+  sound hardware.
   On KDE Plasma and GNOME, `goshview-portal` captures through the ScreenCast
   portal and PipeWire and controls through the RemoteDesktop portal. Capture is
   tested with xdg-desktop-portal-wlr, input only against a fake portal and EIS
   server: neither has run on a real KDE or GNOME session.
 
-- Stage 4: the viewer (`goshview`) connects, shows the host's picture, sends
-  pointer and keys, switches displays and passes clipboard text.
+- Stage 4: the viewer (`goshview`) connects, shows the host's picture, plays
+  its sound, sends pointer and keys, switches displays and passes clipboard
+  text.
   `tools/e2e.sh` drives it against `goshview-host`, each in its own headless
-  compositor.
+  compositor with its own PipeWire.
 
 Not yet done in the viewer:
 
-- Sound.
+- Sound off Linux, and keeping it in step with the picture: each plays as it
+  arrives.
 - Shortcuts the local compositor takes for itself, such as Super or Alt+Tab,
   do not reach the host.
 - Off Wayland, keys are guessed from their names as if the layout were US.

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use goshview_client::{Call, Host};
 use goshview_proto::api;
@@ -14,9 +14,10 @@ use gpui::{
     ScrollDelta, ScrollEvent, Task, Window, div, img, prelude::*, px, rgb,
 };
 
-use crate::app::{Connected, Event, Events, Root, hang_up};
+use crate::app::{Connected, Event, Events, Root, hang_up, turn_sound_on};
 use crate::input::{Fit, Held, button_number, cursor_style};
 use crate::keyboard::{KeyEvent, code_for_key_name};
+use crate::sound::Sound;
 use crate::ui::button;
 use crate::video::{Picture, Video, VideoEvent};
 
@@ -24,14 +25,27 @@ const TOOLBAR: f32 = 40.0;
 /// Wheel notches arrive as lines; the protocol counts pixels, a hundred to a
 /// notch of three lines.
 const PIXELS_PER_LINE: f32 = 100.0 / 3.0;
+/// How long a message stays in the toolbar.
+const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// How often raw keys are collected when nothing else prompts it.
 const KEY_POLL: Duration = Duration::from_millis(5);
+
+/// Whether the session carries sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Audio {
+    Absent,
+    /// The host has been asked to add it.
+    Asked,
+    Present,
+}
 
 pub struct Session {
     host: Arc<Host>,
     /// `None` only while closing.
     call: Option<Call>,
     video: Video,
+    sound: Sound,
+    audio: Audio,
     name: String,
     displays: Vec<api::Display>,
     display_id: String,
@@ -43,7 +57,7 @@ pub struct Session {
     held: Held,
     buttons: u8,
     status: String,
-    notice: Option<String>,
+    notice: Option<(String, Instant)>,
     _tasks: [Task<()>; 2],
 }
 
@@ -83,6 +97,12 @@ impl Session {
             host: connected.host,
             call: Some(connected.call),
             video: connected.video,
+            sound: connected.sound,
+            audio: if connected.has_audio {
+                Audio::Present
+            } else {
+                Audio::Absent
+            },
             name: connected.name,
             displays: connected.displays,
             display_id: connected.display_id,
@@ -99,6 +119,7 @@ impl Session {
     }
 
     pub fn close(mut self, window: &mut Window) {
+        self.sound.turn_off();
         self.old.extend(self.picture.take());
         self.drop_old_pictures(window);
         if let Some(call) = self.call.take() {
@@ -130,7 +151,60 @@ impl Session {
         }
     }
 
+    fn say(&mut self, notice: impl Into<String>) {
+        self.notice = Some((notice.into(), Instant::now()));
+    }
+
+    /// Plays the host's sound or stops, asking for it first if need be.
+    /// Returns whether it is now on.
+    fn toggle_sound(&mut self, events: Events) -> bool {
+        if self.sound.is_on() {
+            self.sound.turn_off();
+            return false;
+        }
+        turn_sound_on(&self.sound, events.clone());
+        if self.audio == Audio::Absent
+            && let Some(call) = &self.call
+        {
+            match call.offer_audio() {
+                Ok(offer) => {
+                    self.audio = Audio::Asked;
+                    self.in_background(events, move |host, session| {
+                        let answer = host.add_audio(session, &offer);
+                        Ok(Some(Event::AudioAnswer(
+                            answer.map_err(|error| error.to_string()),
+                        )))
+                    });
+                }
+                Err(error) => self.say(format!("No sound: {error}")),
+            }
+        }
+        true
+    }
+
+    fn take_audio_answer(&mut self, answer: Result<String, String>) {
+        let taken = answer.and_then(|sdp| match &self.call {
+            Some(call) => call.accept_audio(&sdp).map_err(|error| error.to_string()),
+            None => Ok(()),
+        });
+        match taken {
+            Ok(()) => self.audio = Audio::Present,
+            Err(why) => {
+                self.audio = Audio::Absent;
+                self.sound.turn_off();
+                self.say(format!("No sound: {why}"));
+            }
+        }
+    }
+
     fn refresh_status(&mut self) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, since)| since.elapsed() > NOTICE_TIME)
+        {
+            self.notice = None;
+        }
         let Some(stats) = self.call.as_ref().and_then(Call::stats) else {
             return;
         };
@@ -239,9 +313,10 @@ impl Root {
             Event::Rtc(_) => {}
             Event::Clipboard(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                session.notice = Some("Copied the host's clipboard".into());
+                session.say("Copied the host's clipboard");
             }
-            Event::Notice(notice) => session.notice = Some(notice),
+            Event::Notice(notice) => session.say(notice),
+            Event::AudioAnswer(answer) => session.take_audio_answer(answer),
             Event::Switched(id) => session.display_id = id,
             Event::Displays(displays) => session.displays = displays,
             Event::Dialed(_) => {}
@@ -403,12 +478,29 @@ impl Root {
                     .flex_1()
                     .overflow_hidden()
                     .text_color(rgb(0x9ca3af))
-                    .child(
-                        session
-                            .notice
-                            .clone()
-                            .unwrap_or_else(|| session.status.clone()),
-                    ),
+                    .child(match &session.notice {
+                        Some((notice, _)) => notice.clone(),
+                        None => session.status.clone(),
+                    }),
+            )
+            .child(
+                button(
+                    "sound",
+                    if session.sound.is_on() {
+                        "Sound on"
+                    } else {
+                        "Sound off"
+                    },
+                    session.sound.is_on(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let events = this.events();
+                    if let Some(session) = this.session() {
+                        let on = session.toggle_sound(events);
+                        this.set_muted(!on);
+                    }
+                    cx.notify();
+                })),
             )
             .child(
                 button("send-clipboard", "Send clipboard", false).on_click(cx.listener(
@@ -423,7 +515,7 @@ impl Root {
                                 host.set_clipboard(&text)?;
                                 Ok(Some(Event::Notice("Sent your clipboard".into())))
                             }),
-                            None => session.notice = Some("Your clipboard has no text".into()),
+                            None => session.say("Your clipboard has no text"),
                         }
                         cx.notify();
                     },

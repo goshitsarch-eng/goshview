@@ -14,6 +14,7 @@ use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Window, div, pre
 use crate::config::{self, Config, Recent};
 use crate::keyboard::Keyboard;
 use crate::session::Session;
+use crate::sound::Sound;
 use crate::text::{FieldEvent, TextField};
 use crate::ui::button;
 use crate::video::{Video, VideoEvent};
@@ -23,6 +24,9 @@ pub struct Connected {
     pub host: Arc<Host>,
     pub call: Call,
     pub video: Video,
+    pub sound: Sound,
+    /// The session was set up to carry sound.
+    pub has_audio: bool,
     pub name: String,
     pub displays: Vec<api::Display>,
     pub display_id: String,
@@ -38,6 +42,8 @@ pub enum Event {
     /// Something to tell the person.
     Notice(String),
     Switched(String),
+    /// The host's answer to an offer that asked for sound.
+    AudioAnswer(Result<String, String>),
     Displays(Vec<api::Display>),
 }
 
@@ -83,7 +89,12 @@ pub struct Root {
 }
 
 /// Connects to a host and starts a session. Blocks.
-fn dial(address: Address, client_id: String, events: Events) -> Result<Box<Connected>, Failure> {
+fn dial(
+    address: Address,
+    client_id: String,
+    muted: bool,
+    events: Events,
+) -> Result<Box<Connected>, Failure> {
     let failure = |error: goshview_client::Error| Failure {
         needs_token: error.needs_token(),
         message: error.to_string(),
@@ -106,15 +117,24 @@ fn dial(address: Address, client_id: String, events: Events) -> Result<Box<Conne
             message: error.to_string(),
             needs_token: false,
         })?;
+    let sound = Sound::default();
+    if !muted {
+        turn_sound_on(&sound, events.clone());
+    }
     let options = CallOptions {
         display_id: display_id.clone(),
         client_id,
+        audio: !muted,
         show_cursor: false,
         ..CallOptions::default()
     };
     let decoder = video.clone();
+    let speaker = sound.clone();
     let call = Call::start(Arc::clone(&host), &options, move |event| match event {
         ViewerEvent::Video(unit) => decoder.push(unit),
+        ViewerEvent::Audio {
+            opus, after_loss, ..
+        } => speaker.push(opus, after_loss),
         other => events.send(Event::Rtc(other)),
     })
     .map_err(failure)?;
@@ -122,10 +142,21 @@ fn dial(address: Address, client_id: String, events: Events) -> Result<Box<Conne
         host,
         call,
         video,
+        sound,
+        has_audio: !muted,
         name: status.name,
         displays: status.displays,
         display_id,
     }))
+}
+
+/// Starts playing the host's sound, saying so if it cannot.
+pub fn turn_sound_on(sound: &Sound, events: Events) {
+    let report = events.clone();
+    let started = sound.turn_on(move |why| report.send(Event::Notice(format!("No sound: {why}"))));
+    if let Err(error) = started {
+        events.send(Event::Notice(format!("No sound: {error}")));
+    }
 }
 
 /// Ends a session without keeping the window waiting for the host.
@@ -242,8 +273,9 @@ impl Root {
         self.screen = Screen::Dialing(address.host.clone());
         let events = self.events();
         let client_id = self.config.client_id.clone();
+        let muted = self.config.muted;
         thread::spawn(move || {
-            let result = dial(address, client_id, events.clone());
+            let result = dial(address, client_id, muted, events.clone());
             events.send(Event::Dialed(result));
         });
         cx.notify();
@@ -260,11 +292,7 @@ impl Root {
             Event::Dialed(Ok(connected)) => {
                 if let Some(recent) = self.pending.take() {
                     self.config.remember(recent);
-                    if let Some(path) = &self.config_path
-                        && let Err(error) = self.config.save(path)
-                    {
-                        eprintln!("goshview: cannot save settings: {error}");
-                    }
+                    self.save_config();
                 }
                 let session = Session::new(*connected, window, cx);
                 self.screen = Screen::Session(Box::new(session));
@@ -288,6 +316,20 @@ impl Root {
             event => self.session_event(event, window, cx),
         }
         cx.notify();
+    }
+
+    fn save_config(&self) {
+        if let Some(path) = &self.config_path
+            && let Err(error) = self.config.save(path)
+        {
+            eprintln!("goshview: cannot save settings: {error}");
+        }
+    }
+
+    /// Whether to ask hosts for their sound, now and from now on.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.config.muted = muted;
+        self.save_config();
     }
 
     /// Leaves the session or gives up connecting.

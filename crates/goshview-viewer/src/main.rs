@@ -7,6 +7,7 @@ mod config;
 mod input;
 mod keyboard;
 mod session;
+mod sound;
 mod text;
 mod ui;
 mod video;

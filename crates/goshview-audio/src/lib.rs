@@ -1,4 +1,5 @@
-//! The sound of a goshview host: what the computer is playing.
+//! Sound for goshview: the host captures what its computer is playing, and the
+//! viewer plays it through a [`JitterBuffer`].
 //!
 //! [`AudioCapture`] is what the host reads from. It delivers one format,
 //! [`SAMPLE_RATE`] stereo, which is what the Opus encoder takes. On Linux it
@@ -7,8 +8,11 @@
 
 #![deny(unsafe_code)]
 
+mod buffer;
 #[cfg(target_os = "linux")]
 pub mod pipewire;
+
+pub use buffer::JitterBuffer;
 
 use std::time::{Duration, Instant};
 

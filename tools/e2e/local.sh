@@ -43,6 +43,21 @@ shows_remote() {
 
 # No title bar or border, so that window and screen positions are the same.
 swaymsg -q 'for_window [app_id="goshview"] border none'
+# What the viewer's speakers play: the host plays 440 Hz.
+heard() {
+    target/debug/examples/tone listen 1
+}
+hears_tone() {
+    heard | awk '{ exit !($1 > 0.2 && $2 > 425 && $2 < 455) }'
+}
+silent() {
+    heard | awk '{ exit !($1 < 0.01) }'
+}
+# The toolbar's sound switch.
+sound_switch() {
+    target/debug/examples/inject move 0.6 0.028 sleep 200 click
+}
+
 until_true 50 grep -qs 'is running' "$out/host.log" || fail "the host did not start"
 # A headless compositor has a keyboard only while something provides one.
 target/debug/examples/inject sleep 600000 &
@@ -50,6 +65,10 @@ keyboard=$!
 target/debug/goshview http://127.0.0.1:17442/t/E2E234 >"$out/viewer.log" 2>&1 &
 viewer=$!
 until_true 100 shows_remote || fail "the host's picture did not appear"
+until_true 10 hears_tone || fail "the host's sound did not arrive: $(heard)"
+grim "$out/viewer.png"
+sound_switch
+until_true 10 silent || fail "the sound did not stop: $(heard)"
 
 # The picture is 1280x720 fitted below a 40 pixel toolbar: 1209x680 at (36, 40).
 # The host's (300, 250), inside wev, is therefore at (319, 276) here.
@@ -86,9 +105,13 @@ until_true 25 shows_chooser || fail "the Disconnect button did nothing"
 target/debug/examples/inject key KeyZ key Backspace key Enter
 until_true 100 shows_remote || fail "could not connect a second time"
 sleep 0.5
+# The choice was remembered, so this session started without sound.
+silent || fail "sound played although switched off: $(heard)"
+sound_switch
+until_true 10 hears_tone || fail "sound could not be added to the session: $(heard)"
 target/debug/examples/inject move 0.249 0.383 sleep 300 click sleep 300 key KeyQ
 until_true 50 grep -q 'sym: q ' "$out/wev.log" || fail "no keys after reconnecting"
 ! grep -qE 'sym: (z|Return) ' "$out/wev.log" ||
     fail "keys typed while disconnected reached the host"
 
-echo "e2e: picture, click, keys and reconnection all work"
+echo "e2e: picture, sound, click, keys and reconnection all work"

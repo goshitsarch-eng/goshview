@@ -176,6 +176,16 @@ impl Host {
         self.post(&path, request)
     }
 
+    /// Adds sound to a session. Returns the host's answer to `offer`.
+    pub fn add_audio(&self, session: &str, offer: &str) -> Result<String, Error> {
+        let path = format!("/api/sessions/{}/audio", segment(session)?);
+        let request = api::AudioRequest {
+            sdp: offer.to_owned(),
+        };
+        let response: api::AudioResponse = self.post(&path, &request)?;
+        Ok(response.sdp)
+    }
+
     pub fn switch_display(
         &self,
         session: &str,

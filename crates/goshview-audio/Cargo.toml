@@ -1,6 +1,6 @@
 [package]
 name = "goshview-audio"
-description = "Capture of what the computer is playing, for the goshview host"
+description = "Capture and playback of sound for goshview"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

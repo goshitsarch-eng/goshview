@@ -1,6 +1,6 @@
 #!/bin/sh
 # End to end: the viewer in one private compositor controls the host in another.
-# Checks that the host's picture reaches the viewer's screen and that clicks and
+# Checks that the host's picture and sound reach the viewer and that clicks and
 # keys reach a program on the host. Both sessions are tools/headless.sh ones.
 #
 # Screenshot of the viewer: target/e2e/viewer.png
@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 
 cargo build -q -p goshview-host -p goshview-viewer
 cargo build -q -p goshview-input --example inject
+cargo build -q -p goshview-audio --example tone
 
 out=$PWD/target/e2e
 rm -rf "$out"

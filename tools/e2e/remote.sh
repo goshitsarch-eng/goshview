@@ -1,6 +1,6 @@
 #!/bin/sh
-# The computer being controlled: a coloured background, the host, and a program
-# that reports the input it receives. Run by tools/e2e.sh.
+# The computer being controlled: a coloured background, a tone, the host, and a
+# program that reports the input it receives. Run by tools/e2e.sh.
 set -eu
 out=$1
 [ "${GOSHVIEW_HEADLESS:-}" = 1 ] || { echo "not a headless session" >&2; exit 1; }
@@ -15,7 +15,9 @@ wev=$!
 target/debug/goshview-host --direct --bind 127.0.0.1 --token E2E234 --no-serve \
     --port 17442 >"$out/host.log" 2>&1 &
 host=$!
-trap 'kill "$host" "$wev" 2>/dev/null || true; wait 2>/dev/null || true' EXIT INT TERM
+target/debug/examples/tone play 440 >"$out/tone.log" 2>&1 &
+tone=$!
+trap 'kill "$host" "$wev" "$tone" 2>/dev/null || true; wait 2>/dev/null || true' EXIT INT TERM
 
 i=0
 while [ ! -e "$out/done" ] && [ "$i" -lt 600 ]; do

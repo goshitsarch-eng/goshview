@@ -24,6 +24,8 @@ pub struct Config {
     /// a new one arrives.
     pub client_id: String,
     pub recent: Vec<Recent>,
+    /// The host's sound is not wanted.
+    pub muted: bool,
 }
 
 /// Where the file is kept.

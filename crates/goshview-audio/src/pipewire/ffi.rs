@@ -1,4 +1,4 @@
-//! The part of libpipewire-0.3 the capture uses, declared by hand, loaded at
+//! The part of libpipewire-0.3 goshview uses, declared by hand, loaded at
 //! run time and checked against the headers by this module's tests.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -9,6 +9,7 @@ use libloading::Library;
 const SONAME: &str = "libpipewire-0.3.so.0";
 
 pub const DIRECTION_INPUT: c_int = 0;
+pub const DIRECTION_OUTPUT: c_int = 1;
 pub const ID_ANY: u32 = u32::MAX;
 pub const FLAG_AUTOCONNECT: c_int = 1 << 0;
 pub const FLAG_MAP_BUFFERS: c_int = 1 << 2;
@@ -247,6 +248,7 @@ mod tests {
         let checks: &[(&str, usize)] = &[
             ("sizeof(struct pw_buffer)", size_of::<Buffer>()),
             field!("pw_buffer", Buffer, buffer, "buffer"),
+            field!("pw_buffer", Buffer, requested, "requested"),
             field!("pw_buffer", Buffer, time, "time"),
             ("sizeof(struct spa_buffer)", size_of::<SpaBuffer>()),
             field!("spa_buffer", SpaBuffer, n_datas, "n_datas"),
@@ -258,6 +260,7 @@ mod tests {
             ("sizeof(struct spa_chunk)", size_of::<SpaChunk>()),
             field!("spa_chunk", SpaChunk, offset, "offset"),
             field!("spa_chunk", SpaChunk, size, "size"),
+            field!("spa_chunk", SpaChunk, stride, "stride"),
             ("sizeof(struct pw_stream_events)", size_of::<StreamEvents>()),
             field!(
                 "pw_stream_events",
@@ -274,6 +277,7 @@ mod tests {
             ),
             ("PW_VERSION_STREAM_EVENTS", VERSION_STREAM_EVENTS as usize),
             ("PW_DIRECTION_INPUT", DIRECTION_INPUT as usize),
+            ("PW_DIRECTION_OUTPUT", DIRECTION_OUTPUT as usize),
             ("PW_ID_ANY", ID_ANY as usize),
             ("PW_STREAM_FLAG_AUTOCONNECT", FLAG_AUTOCONNECT as usize),
             ("PW_STREAM_FLAG_MAP_BUFFERS", FLAG_MAP_BUFFERS as usize),

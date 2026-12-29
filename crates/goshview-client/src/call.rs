@@ -200,6 +200,22 @@ impl Call {
         self.driver.send(|session, _, _| session.request_keyframe());
     }
 
+    /// An offer that asks for sound, for a session set up without it. Post it
+    /// with [`Host::add_audio`] and give the answer to
+    /// [`accept_audio`](Self::accept_audio).
+    pub fn offer_audio(&self) -> Result<String, Error> {
+        let offer = self.driver.query(|session| session.offer_audio());
+        Ok(offer.unwrap_or(Err(SessionError::NotConnected))?)
+    }
+
+    pub fn accept_audio(&self, answer_sdp: &str) -> Result<(), Error> {
+        let answer = answer_sdp.to_owned();
+        let taken = self
+            .driver
+            .query(move |session| session.handle_answer(&answer));
+        Ok(taken.unwrap_or(Err(SessionError::NotConnected))?)
+    }
+
     pub fn stats(&self) -> Option<ViewerStats> {
         self.driver.query(|session| session.stats())
     }
