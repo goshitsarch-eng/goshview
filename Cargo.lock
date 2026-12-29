@@ -432,6 +432,11 @@ name = "goshview-capture"
 version = "0.1.0"
 dependencies = [
  "goshview-media",
+ "rustix",
+ "serde_json",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]
