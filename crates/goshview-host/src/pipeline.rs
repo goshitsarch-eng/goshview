@@ -1,0 +1,523 @@
+//! One viewer's media: capture, encode and send, and inject what comes back.
+//! A port of the parts of TailRemote's `tr_host_media.c` that run per frame.
+//!
+//! [`MediaSession`] owns a negotiated [`HostSession`] and three kinds of
+//! thread: the session driver's, one that captures and encodes, and one that
+//! injects input, so that neither a slow encoder nor a slow compositor delays
+//! the network.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use goshview_input::Dispatcher;
+use goshview_media::{
+    BoxError, Codec, EncodedFrame, EncoderConfig, Frame, InputSink, ScreenCapture, VideoEncoder,
+};
+use goshview_proto::input::{CURSOR_SHAPES, HostMessage, INPUT_CHANNEL, ViewerMessage};
+use goshview_rtc::VideoCodec;
+use goshview_rtc::rtp::{NalFormat, VideoFrame};
+use goshview_rtc::session::driver::{Driver, Socket};
+use goshview_rtc::session::{HostEvent, HostSession, HostStats, media_time_ns};
+
+use crate::fit::{CaptureLimits, fit_size};
+
+const MIN_BITRATE_BPS: u32 = 300_000;
+const FRAME_WAIT: Duration = Duration::from_millis(50);
+const INPUT_IDLE: Duration = Duration::from_millis(100);
+/// Consecutive encode failures after which the session is given up.
+const MAX_ENCODE_FAILURES: u32 = 30;
+
+/// An input device the pipeline can drive.
+pub trait Injector: InputSink {
+    /// Called now and then while no input arrives.
+    fn idle(&mut self) {}
+}
+
+#[cfg(target_os = "linux")]
+impl Injector for goshview_input::WaylandInput {
+    fn idle(&mut self) {
+        // Failures also surface on the next event.
+        let _ = self.sync();
+    }
+}
+
+/// Builds something on the thread that will use it.
+pub type Make<T> = Box<dyn FnOnce() -> Result<T, BoxError> + Send>;
+pub type MakeEncoder =
+    Box<dyn FnMut(&EncoderConfig) -> Result<Box<dyn VideoEncoder>, BoxError> + Send>;
+
+/// Where a session's pictures come from and its input goes.
+pub struct Media {
+    pub capture: Make<Box<dyn ScreenCapture>>,
+    pub encoder: MakeEncoder,
+    /// `None` for a view-only session.
+    pub input: Option<Make<Box<dyn Injector>>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StreamSettings {
+    /// The display the viewer asked for. The session ends if capture moves to
+    /// another. Empty to accept whatever capture chooses.
+    pub display_id: String,
+    pub fps: u32,
+    pub max_bitrate_bps: u32,
+    pub limits: CaptureLimits,
+    /// Largest picture the viewer wants; 0 for no bound.
+    pub client_max: (u32, u32),
+    /// Whether capture draws the pointer into the frames.
+    pub show_cursor: bool,
+    /// The negotiated `profile_idc` and constraint byte.
+    pub h264_profile: (u8, u8),
+}
+
+/// What a session tells its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionNotice {
+    Connected,
+    /// The viewer left or stopped answering. The session should be dropped.
+    Disconnected,
+    /// Capture or encoding cannot continue. The session should be dropped.
+    Failed(String),
+}
+
+type Notify = Arc<dyn Fn(SessionNotice) + Send + Sync>;
+
+/// What the video thread is doing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoStatus {
+    pub width: u32,
+    pub height: u32,
+    pub frames_encoded: u64,
+    pub backend: &'static str,
+    /// The latest capture or encode problem.
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct Shared {
+    stop: AtomicBool,
+    connected: AtomicBool,
+    keyframe_wanted: AtomicBool,
+    settle_wanted: AtomicBool,
+    /// The input channel opened, so the viewer can be told about the pointer.
+    channel_opened: AtomicBool,
+    /// 0 until congestion control has an opinion.
+    target_bitrate_bps: AtomicU32,
+    status: Mutex<VideoStatus>,
+}
+
+impl Shared {
+    fn request_keyframe(&self) {
+        self.keyframe_wanted.store(true, Ordering::Release);
+        self.settle_wanted.store(true, Ordering::Release);
+    }
+
+    fn status(&self) -> MutexGuard<'_, VideoStatus> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+enum InputCommand {
+    Apply(ViewerMessage),
+    ReleaseAll,
+}
+
+pub struct MediaSession {
+    driver: Arc<Driver<HostSession>>,
+    shared: Arc<Shared>,
+    input: Option<mpsc::Sender<InputCommand>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl MediaSession {
+    /// Starts serving `session` on `socket`. `notify` is called from the
+    /// session's threads, so it must not drop the `MediaSession` itself.
+    pub fn start(
+        session: HostSession,
+        socket: Socket,
+        settings: StreamSettings,
+        media: Media,
+        notify: impl Fn(SessionNotice) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let notify: Notify = Arc::new(notify);
+        let shared = Arc::new(Shared::default());
+        let mut threads = Vec::new();
+
+        let input = match media.input {
+            Some(make) => {
+                let (commands, inbox) = mpsc::channel();
+                threads.push(
+                    thread::Builder::new()
+                        .name("input".into())
+                        .spawn(move || inject(make, inbox))?,
+                );
+                Some(commands)
+            }
+            None => None,
+        };
+
+        let codec = match session.codec() {
+            VideoCodec::H264 => Codec::H264,
+            VideoCodec::H265 => Codec::H265,
+        };
+        let events = EventHandler {
+            shared: Arc::clone(&shared),
+            input: input.clone(),
+            notify: Arc::clone(&notify),
+        };
+        let driver = Arc::new(Driver::spawn(session, socket, move |event| {
+            events.handle(event);
+        })?);
+
+        let video = Video {
+            driver: Arc::clone(&driver),
+            shared: Arc::clone(&shared),
+            settings,
+            codec,
+            cursor_shape: None,
+        };
+        threads.push(thread::Builder::new().name("video".into()).spawn(move || {
+            if let Err(error) = video.run(media.capture, media.encoder)
+                && !video_stopped(&error)
+            {
+                notify(SessionNotice::Failed(error));
+            }
+        })?);
+
+        Ok(Self {
+            driver,
+            shared,
+            input,
+            threads,
+        })
+    }
+
+    pub fn video_status(&self) -> VideoStatus {
+        self.shared.status().clone()
+    }
+
+    pub fn network_stats(&self) -> Option<HostStats> {
+        self.driver.query(|session| session.stats())
+    }
+
+    /// Sends a notification to the viewer. It is dropped if the data channel is
+    /// not open.
+    pub fn send_message(&self, message: &HostMessage) {
+        send_message(&self.driver, message);
+    }
+}
+
+impl Drop for MediaSession {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(input) = self.input.take() {
+            let _ = input.send(InputCommand::ReleaseAll);
+        }
+        // The input thread ends once the driver, which holds the other sender,
+        // has been dropped with the last reference below.
+        let mut threads = std::mem::take(&mut self.threads);
+        if let Some(video) = threads.pop() {
+            let _ = video.join();
+        }
+        if let Some(driver) = Arc::get_mut(&mut self.driver) {
+            driver.stop();
+        }
+        for thread in threads {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// An empty error means the thread was asked to stop.
+fn video_stopped(error: &str) -> bool {
+    error.is_empty()
+}
+
+fn send_message(driver: &Driver<HostSession>, message: &HostMessage) {
+    let Some(payload) = message.encode() else {
+        return;
+    };
+    driver.send(move |session, _, _| {
+        let _ = session.send_data(payload.binary, &payload.data);
+    });
+}
+
+/// Runs on the session thread.
+struct EventHandler {
+    shared: Arc<Shared>,
+    input: Option<mpsc::Sender<InputCommand>>,
+    notify: Notify,
+}
+
+impl EventHandler {
+    fn handle(&self, event: HostEvent) {
+        match event {
+            HostEvent::Connected => {
+                self.shared.connected.store(true, Ordering::Release);
+                self.shared.request_keyframe();
+                (self.notify)(SessionNotice::Connected);
+            }
+            HostEvent::Disconnected => {
+                self.shared.connected.store(false, Ordering::Release);
+                self.command(InputCommand::ReleaseAll);
+                (self.notify)(SessionNotice::Disconnected);
+            }
+            HostEvent::KeyframeNeeded => self.shared.request_keyframe(),
+            HostEvent::TargetBitrate(bps) => {
+                self.shared.target_bitrate_bps.store(bps, Ordering::Release);
+            }
+            HostEvent::DataChannelOpen(label) => {
+                if label == INPUT_CHANNEL {
+                    self.shared.channel_opened.store(true, Ordering::Release);
+                    self.shared.settle_wanted.store(true, Ordering::Release);
+                }
+            }
+            HostEvent::Message { data, .. } => match ViewerMessage::decode(&data) {
+                Some(ViewerMessage::RequestKeyframe) => self.shared.request_keyframe(),
+                Some(ViewerMessage::VideoReady | ViewerMessage::SecureAttention) | None => {}
+                Some(message) => self.command(InputCommand::Apply(message)),
+            },
+        }
+    }
+
+    fn command(&self, command: InputCommand) {
+        if let Some(input) = &self.input {
+            let _ = input.send(command);
+        }
+    }
+}
+
+fn inject(make: Make<Box<dyn Injector>>, inbox: mpsc::Receiver<InputCommand>) {
+    let mut sink = match make() {
+        Ok(sink) => sink,
+        Err(error) => {
+            eprintln!("goshview-host: input is unavailable: {error}");
+            return;
+        }
+    };
+    let mut dispatcher = Dispatcher::default();
+    loop {
+        match inbox.recv_timeout(INPUT_IDLE) {
+            Ok(InputCommand::Apply(message)) => {
+                dispatcher.apply(&message, &mut *sink);
+            }
+            Ok(InputCommand::ReleaseAll) => dispatcher.release_all(&mut *sink),
+            Err(RecvTimeoutError::Timeout) => sink.idle(),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    dispatcher.release_all(&mut *sink);
+}
+
+/// The capture and encode thread's state.
+struct Video {
+    driver: Arc<Driver<HostSession>>,
+    shared: Arc<Shared>,
+    settings: StreamSettings,
+    codec: Codec,
+    cursor_shape: Option<u8>,
+}
+
+struct Encoding {
+    encoder: Box<dyn VideoEncoder>,
+    /// What the encoder was made with, or last set to.
+    config: EncoderConfig,
+}
+
+/// An encoded frame copied out of the encoder.
+struct Picture {
+    data: Vec<u8>,
+    keyframe: bool,
+    rtp_timestamp: u32,
+}
+
+impl Video {
+    /// Returns when told to stop, or with the reason it cannot go on.
+    fn run(
+        mut self,
+        make_capture: Make<Box<dyn ScreenCapture>>,
+        mut make_encoder: MakeEncoder,
+    ) -> Result<(), String> {
+        let mut capture =
+            make_capture().map_err(|error| format!("Screen capture failed to start: {error}"))?;
+        let mut encoding = None;
+        let mut failures = 0;
+        while !self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.channel_opened.swap(false, Ordering::AcqRel) {
+                send_message(
+                    &self.driver,
+                    &HostMessage::CursorEmbedded {
+                        embedded: self.settings.show_cursor,
+                    },
+                );
+                self.cursor_shape = None;
+            }
+            if self.shared.settle_wanted.swap(false, Ordering::AcqRel) {
+                capture.request_settle();
+            }
+            let outcome = match capture.next_frame(FRAME_WAIT) {
+                Ok(Some(frame)) => self.encode(&frame, &mut encoding, &mut make_encoder),
+                Ok(None) => continue,
+                Err(error) => return Err(format!("Screen capture stopped: {error}")),
+            };
+            // Capture falls back to another display when one disappears, and
+            // the viewer must not be shown a screen it did not ask for.
+            let wanted = &self.settings.display_id;
+            if !wanted.is_empty() && capture.display_id() != *wanted {
+                return Err("The shared display is no longer available".into());
+            }
+            match outcome {
+                Ok(picture) => {
+                    failures = 0;
+                    if let Some(picture) = picture {
+                        self.send(picture);
+                    }
+                }
+                Err(error) => {
+                    failures += 1;
+                    self.shared.status().error = Some(error.to_string());
+                    // Start again from a clean encoder.
+                    encoding = None;
+                    if failures >= MAX_ENCODE_FAILURES {
+                        return Err(format!("Video encoding failed: {error}"));
+                    }
+                }
+            }
+        }
+        Err(String::new())
+    }
+
+    fn bitrate(&self) -> u32 {
+        let cap = self.settings.max_bitrate_bps.max(MIN_BITRATE_BPS);
+        match self.shared.target_bitrate_bps.load(Ordering::Acquire) {
+            0 => cap,
+            target => target.clamp(MIN_BITRATE_BPS, cap),
+        }
+    }
+
+    fn encode(
+        &mut self,
+        frame: &Frame<'_>,
+        encoding: &mut Option<Encoding>,
+        make_encoder: &mut MakeEncoder,
+    ) -> Result<Option<Picture>, BoxError> {
+        self.announce_cursor(frame.cursor_shape);
+        if frame.width == 0 || frame.height == 0 {
+            return Ok(None);
+        }
+        let settings = &self.settings;
+        let (width, height) = fit_size(
+            frame.width,
+            frame.height,
+            settings.fps,
+            &settings.limits,
+            settings.client_max,
+        );
+        let wanted = EncoderConfig {
+            codec: self.codec,
+            width,
+            height,
+            fps: settings.fps,
+            bitrate_bps: self.bitrate(),
+            h264_profile_idc: settings.h264_profile.0,
+            h264_profile_iop: settings.h264_profile.1,
+            hdr: false,
+        };
+        // Anything but the bitrate needs a new encoder.
+        let reusable = encoding.take().filter(|current| {
+            current.config
+                == EncoderConfig {
+                    bitrate_bps: current.config.bitrate_bps,
+                    ..wanted
+                }
+        });
+        let current = match reusable {
+            Some(mut current) => {
+                if current.config.bitrate_bps != wanted.bitrate_bps {
+                    current.encoder.set_bitrate(wanted.bitrate_bps)?;
+                    current.config = wanted;
+                }
+                encoding.insert(current)
+            }
+            None => {
+                let encoder = make_encoder(&wanted)?;
+                self.shared.keyframe_wanted.store(true, Ordering::Release);
+                encoding.insert(Encoding {
+                    encoder,
+                    config: wanted,
+                })
+            }
+        };
+        let encoder = &mut current.encoder;
+        {
+            let mut status = self.shared.status();
+            (status.width, status.height) = (width, height);
+            status.backend = encoder.backend_name();
+        }
+        if !self.shared.connected.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let force = self.shared.keyframe_wanted.swap(false, Ordering::AcqRel);
+        let encoded = match encoder.encode(frame, force) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                if force {
+                    self.shared.keyframe_wanted.store(true, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        let Some(EncodedFrame { data, keyframe }) = encoded else {
+            return Ok(None);
+        };
+        Ok(Some(Picture {
+            data: data.to_vec(),
+            keyframe,
+            rtp_timestamp: (u128::from(media_time_ns(frame.captured)) * 9 / 100_000) as u32,
+        }))
+    }
+
+    fn announce_cursor(&mut self, shape: Option<u8>) {
+        let Some(shape) = shape.filter(|s| self.cursor_shape != Some(*s)) else {
+            return;
+        };
+        if let Some(name) = CURSOR_SHAPES.get(usize::from(shape)) {
+            self.cursor_shape = Some(shape);
+            send_message(
+                &self.driver,
+                &HostMessage::CursorShape {
+                    cursor: (*name).to_owned(),
+                },
+            );
+        }
+    }
+
+    fn send(&self, picture: Picture) {
+        let codec = match self.codec {
+            Codec::H264 => VideoCodec::H264,
+            Codec::H265 => VideoCodec::H265,
+        };
+        let shared = Arc::clone(&self.shared);
+        self.driver.send(move |session, now, _| {
+            let frame = VideoFrame {
+                codec,
+                data: &picture.data,
+                format: NalFormat::AnnexB,
+                rtp_timestamp: picture.rtp_timestamp,
+                keyframe: picture.keyframe,
+                ..VideoFrame::default()
+            };
+            // A full queue makes the session ask for a keyframe by itself.
+            if session
+                .send_video(&frame, now)
+                .is_ok_and(|packets| packets > 0)
+            {
+                shared.status().frames_encoded += 1;
+            }
+        });
+    }
+}

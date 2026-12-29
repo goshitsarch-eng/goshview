@@ -231,16 +231,23 @@ impl<P: Peer> Driver<P> {
     }
 }
 
-impl<P: Peer> Drop for Driver<P> {
-    fn drop(&mut self) {
+impl<P: Peer> Driver<P> {
+    /// Closes the session and waits for its threads.
+    pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.input.send(Input::Stop);
-        // A driver dropped from its own event callback cannot join itself.
+        // A driver stopped from its own event callback cannot join itself.
         if thread::current().id() != self.session_thread {
             for thread in self.threads.drain(..) {
                 let _ = thread.join();
             }
         }
+    }
+}
+
+impl<P: Peer> Drop for Driver<P> {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

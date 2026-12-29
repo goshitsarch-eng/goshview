@@ -447,6 +447,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "goshview-host"
+version = "0.1.0"
+dependencies = [
+ "goshview-capture",
+ "goshview-input",
+ "goshview-media",
+ "goshview-proto",
+ "goshview-rtc",
+]
+
+[[package]]
 name = "goshview-input"
 version = "0.1.0"
 dependencies = [

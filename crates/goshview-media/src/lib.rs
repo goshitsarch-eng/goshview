@@ -98,6 +98,12 @@ pub trait ScreenCapture {
     fn set_max_fps(&mut self, fps: u32);
     /// Whether the pointer is drawn into the frames.
     fn set_show_cursor(&mut self, show: bool);
+    /// Delivers a frame soon even if the screen has not changed, for example to
+    /// answer a keyframe request.
+    fn request_settle(&mut self);
+    /// The display being captured. It can differ from the one asked for, if
+    /// that one has gone away.
+    fn display_id(&self) -> String;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

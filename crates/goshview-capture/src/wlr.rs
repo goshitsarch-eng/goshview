@@ -192,6 +192,14 @@ impl WlrCapture {
 }
 
 impl ScreenCapture for WlrCapture {
+    fn request_settle(&mut self) {
+        self.control.request_settle();
+    }
+
+    fn display_id(&self) -> String {
+        self.control.display_id()
+    }
+
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame<'_>>, BoxError> {
         self.lent = None;
         let deadline = Instant::now().checked_add(timeout);
