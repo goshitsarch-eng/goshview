@@ -56,7 +56,7 @@ silent() {
 }
 # The header's sound switch.
 sound_switch() {
-    target/debug/examples/inject move 0.484 0.028 sleep 200 click
+    target/debug/examples/inject move 0.41 0.028 sleep 200 click
 }
 
 until_true 50 grep -qs 'is running' "$out/host.log" || fail "the host did not start"
@@ -94,6 +94,26 @@ have_the_hosts() {
 }
 until_true 25 have_the_hosts || fail "Get clipboard brought: $(wl-paste --no-newline 2>&1)"
 
+# Files copied on the host are saved here by the same button, in a Downloads
+# folder that is this session's own.
+case $XDG_DOWNLOAD_DIR in
+    "$XDG_RUNTIME_DIR"/*) ;;
+    *) fail "files would be saved outside the session: $XDG_DOWNLOAD_DIR" ;;
+esac
+: >"$out/copy-files"
+until_true 25 test ! -e "$out/copy-files" || fail "the host did not copy its files"
+sleep 1
+target/debug/examples/inject move 0.763 0.028 sleep 200 click
+saved_the_hosts() {
+    [ "$(cat "$XDG_DOWNLOAD_DIR/from the host.txt" 2>/dev/null)" = 'the first of two' ] &&
+        cmp -s "$XDG_DOWNLOAD_DIR/large.bin" "$out/on host/large.bin"
+}
+until_true 50 saved_the_hosts ||
+    fail "Get clipboard did not save the host's files: $(ls -la "$XDG_DOWNLOAD_DIR" 2>&1)"
+# Nothing half done is left beside them.
+[ "$(ls -A "$XDG_DOWNLOAD_DIR" | wc -l)" = 2 ] ||
+    fail "more than the two files was saved: $(ls -A "$XDG_DOWNLOAD_DIR")"
+
 # The picture is 1280x720 fitted below a 40 pixel header: 1209x680 at (36, 40).
 # The host's (300, 250), inside wev, is therefore at (319, 276) here.
 target/debug/examples/inject move 0.249 0.383 sleep 300 click sleep 300 \
@@ -113,6 +133,14 @@ at=$(grep -E 'wl_pointer.*(enter|motion)' "$out/wev.log" | tail -n 1 | sed 's/.*
 echo "$at" | awk -F', ' '{ exit !($1 > 197 && $1 < 203 && $2 > 147 && $2 < 153) }' ||
     fail "the pointer arrived at $at, not 200, 150"
 grep -q 'button: 272' "$out/wev.log" || fail "the click did not reach the host"
+# With a GPU that encodes and decodes it, the two agree on H.265 by themselves.
+# GOSHVIEW_REQUIRE_H265=1 says that this computer has one.
+if [ -n "${GOSHVIEW_REQUIRE_H265:-}" ]; then
+    grep -q 'H.265 video, decoded on the GPU' "$out/viewer.log" ||
+        fail "the session was not H.265 on the GPU: $(grep 'video, decoded' "$out/viewer.log")"
+    until_true 25 grep -q 'the host encodes with vaapi' "$out/viewer.log" ||
+        fail "the host did not encode on the GPU: $(grep 'host encodes' "$out/viewer.log")"
+fi
 sleep 0.5
 grim "$out/viewer.png"
 
@@ -238,7 +266,7 @@ else
     until_true 100 shows_second || fail "could not connect a fourth time"
     sleep 0.5
     # "Save password", and in its dialog "xY7 !~z".
-    target/debug/examples/inject move 0.57 0.028 sleep 200 click sleep 800 \
+    target/debug/examples/inject move 0.496 0.028 sleep 200 click sleep 800 \
         key KeyX down ShiftLeft key KeyY up ShiftLeft key Digit7 key Space \
         down ShiftLeft key Digit1 key Backquote up ShiftLeft key KeyZ sleep 300 \
         key Enter sleep 1500
@@ -265,4 +293,4 @@ else
     grim "$out/password.png"
 fi
 
-echo "e2e: picture, sound, click, keys, reconnection, the chords, two tabs and a saved password all work"
+echo "e2e: picture, sound, click, keys, the clipboard and its files, reconnection, the chords, two tabs and a saved password all work"

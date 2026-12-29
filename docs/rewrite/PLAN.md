@@ -90,8 +90,17 @@ tree as the reference until the Rust replacement for it is proven.
   header on every change, and Windows rejects a whole number written with a
   decimal point. Test requests against their sources, not only the C host.
 
-  Video is decoded on the GPU through VA-API (H.264 only) and by OpenH264 where
-  that cannot be done. The tests require both to give identical pictures.
+  Video is decoded on the GPU through VA-API, H.264 and H.265, and H.264 by
+  OpenH264 where that cannot be done. The tests require both to give identical
+  H.264 pictures, and H.265 pictures identical to a reference decoder's; see
+  `tools/hevc-conformance.sh`. There is no H.265 on macOS (VideoToolbox is
+  only driven for H.264) or Windows yet, and none in software anywhere: a
+  viewer that cannot decode it does not ask for it, and one whose decoder
+  fails on it connects again with H.264 only.
+
+  The viewer lowers the frame rate it asks of a host when the host's target
+  bitrate is too low for a sharp picture at the size sent (`pace.rs`), through
+  `POST /api/sessions/{id}/stream`, which every host applies while streaming.
   It has only been tried on an Apple M5 with the v4l2-request driver, not on
   Intel, AMD or NVIDIA. In the build container on that machine, the GPU tests
   need `LIBVA_DRIVERS_PATH=/run/host/usr/lib64/dri` and
@@ -109,7 +118,9 @@ Not yet done in the viewer:
   do not reach the host.
 - Off Wayland, keys are guessed from their names as if the layout were US.
   Virtual keyboards with keymaps of their own would send wrong keys anywhere.
-- Text from input methods, pointer lock, and file transfer.
+- Text from input methods and pointer lock.
+- Files: pasting what was sent into the host's focused window, and dropping
+  it at a place on the host's screen. Sent files go to Downloads.
 - Hiding the local pointer: GPUI has no such cursor style.
 - It has not run on KDE. Since the rebuild it has not run on a real GNOME
   session either, only in a headless mutter.
@@ -128,7 +139,10 @@ Not yet done in the Linux host, compared with the C:
   stream's headers itself; a driver that wants them ready made is passed over
   for software H.264, and then there is no H.265. It has only been tried on an
   Apple M5 with the v4l2-request driver, not on Intel, AMD or NVIDIA.
-- File transfer, drag and drop, and sending the host's clipboard to viewers.
+- Files: only uploads to Downloads and Desktop, and downloads of what is on
+  the clipboard when a viewer asks. Not yet: telling viewers when files are
+  copied (frame `0x13`), uploads to the clipboard or to a folder under the
+  pointer, drop targets, and drag and drop onto the host's windows.
 - Screen lock detection and remote unlock, sleep inhibition, stylus input,
   text-focus reports and the Omarchy theme.
 - Rotated displays are captured sideways.

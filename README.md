@@ -45,8 +45,8 @@ those are not written yet.
 
 The viewer lists the machines on your tailnet that are sharing their screen and
 connects on a click. It carries picture, sound, mouse, keyboard and clipboard
-text, switches between displays, and can [keep a computer's
-password](#saved-passwords) and type it there for you. It shows how long each machine takes to
+text, [sends and fetches files](#files), switches between displays, and can
+[keep a computer's password](#saved-passwords) and type it there for you. It shows how long each machine takes to
 answer, and can wake sleeping ones.
 
 The same window shares this computer, as TailRemote's does: start and stop the
@@ -81,6 +81,41 @@ these. While a menu of the window is open, the keys work the menu.
 | Ctrl+Alt+Shift+N, Ctrl+Alt+Shift+P | Next tab, previous tab |
 | Ctrl+Alt+Shift+K | Type the saved password |
 
+### Video
+
+Viewer and host agree on the best video both can do, by themselves:
+
+- **H.265 where both have it**, which gives a sharper picture than H.264 at the
+  same bitrate, and H.264 otherwise. The viewer asks for H.265 when its GPU
+  decodes it and the host says it encodes it. TailRemote hosts are asked the
+  same way.
+- **On the GPU where there is one.** The viewer decodes through VA-API on Linux
+  and VideoToolbox on macOS; `goshview-host` encodes through VA-API. Without a
+  GPU that does it, H.264 is decoded and encoded on the CPU. H.265 is never done
+  on the CPU: a session uses H.264 instead, and one whose H.265 turns out not to
+  decode connects again with H.264.
+- **Bitrate and frame rate follow the network.** The host lowers the bitrate
+  when the connection cannot carry it. When that leaves too few bits for a sharp
+  picture at the full rate, the viewer asks for fewer pictures a second, down
+  to a quarter of it, and goes back up when there is room again. The header
+  then says so.
+- **No waiting.** Each picture is encoded when it is captured and shown when it
+  arrives. No encoder here looks ahead or sends pictures out of order.
+
+The header shows what a session is using: `H.265 decoded on the GPU`, the size
+and the megabits a second arriving.
+
+- H.265 decoding is Linux's only so far: the viewer asks for H.264 on macOS and
+  Windows.
+- GPU encoding and decoding on Linux have only been tried on an Apple M5, with
+  the v4l2-request VA-API driver. `goshview-host` uses a GPU's encoder only
+  where the driver writes the stream's headers itself; with others it encodes
+  H.264 on the CPU.
+- That chip runs two encoders at a time. A third viewer at once gets H.264
+  encoded on the CPU.
+- The picture counts at which the frame rate is lowered are goshview's own
+  choice, not measured against people's judgement.
+
 ### Tabs
 
 Several computers can be open at once. The **+** in a session's header goes back
@@ -107,14 +142,36 @@ The arrow beside the button changes or forgets it.
 This is not the [host password](#password) that a `goshview-host` asks for before
 letting a viewer in. The viewer remembers that one by itself.
 
-What has been tried so far:
+### Files
+
+**Send files**, in a session's header, asks which files to send and puts them in
+the other computer's Downloads folder. Dropping files or folders on the picture
+sends them too, folders with everything in them. The header shows how far it has
+got, and the same button stops it. A file that is already there is not replaced:
+the new one is saved as `name (2)`.
+
+The other way starts over there: copy files in the other computer's file
+manager, then press **Get clipboard** here. They are saved in your Downloads
+folder. Up to 16 files at once come this way, and no folders.
+
+- So far this has only met `goshview-host`: fetching in a test desktop, by the
+  button, and sending by the tests, which send to a running host without the
+  window. It follows what TailRemote's viewer does, but has not yet been tried
+  with a TailRemote host.
+- Only one lot is on its way in a session at a time.
+- Links inside a folder are not followed, and are left out.
+- `goshview-host` takes files into Downloads or Desktop only, and offers the
+  files on its clipboard only on sway and Hyprland, where it can read it.
+
+### What has been tried
+
 
 | The viewer with | Tried |
 | :--- | :--- |
 | TailRemote on Windows | Picture, mouse and keyboard, from a GNOME desktop; sound arrives |
 | TailRemote on macOS | Picture and sound arrive; mouse and keyboard not yet |
 | TailRemote on Linux | In a test desktop, direct network mode: picture, sound, mouse, keyboard |
-| `goshview-host` | In a test desktop (sway): picture, sound, mouse, keyboard, clipboard |
+| `goshview-host` | In a test desktop (sway): picture, sound, mouse, keyboard, clipboard, fetching files |
 
 `goshview-host` shares sway and Hyprland desktops directly, and GNOME and KDE
 Plasma through the desktop portals. **It has not yet run on a real GNOME or KDE
@@ -124,13 +181,15 @@ session**, and Hyprland support has only met a stand-in.
 
 - No browser viewer: web browsers, phones and tablets cannot connect to
   `goshview-host`.
-- Host: no file transfer, hardware video encoding, H.265 or HDR. No clipboard on
-  GNOME. Rotated displays arrive sideways.
+- Host: no HDR. Files go to Downloads and Desktop only, and it does not tell
+  viewers when files are copied. No clipboard on GNOME. Rotated displays arrive
+  sideways.
 - Viewer: shortcuts your desktop keeps for itself (Super, Alt+Tab) are not sent
   on. On macOS it has been built and opened, on Apple silicon, but not yet tried
   against another computer; it decodes video with VideoToolbox and has no sound
   yet. It has not run on Windows: its code compiles for it, without sound or
   decoding on the GPU. Linux's GPU decoding has only been tried on an Apple M5.
+  H.265 with a TailRemote host has not been tried yet.
 - The window has not been tried with a screen reader, and on GNOME only in a
   headless mutter, not in a real desktop session since it was rebuilt.
 - TailRemote's in-app updates and Omarchy theming.
@@ -188,7 +247,8 @@ What these figures do not show:
 - Without a VA-API driver goshview decodes on the CPU, which on this machine took
   56% on the moving picture.
 - Both hosts encoded in software. TailRemote's can use video hardware on machines
-  where it supports it, which `goshview-host` cannot.
+  where it supports it. `goshview-host` could not when this was measured; it now
+  encodes on the GPU through VA-API, which these figures do not include.
 - TailRemote's macOS and Windows hosts were not measured.
 
 ### The window before and after GoshUI
@@ -265,7 +325,8 @@ Running it needs:
 - PipeWire
 - a Vulkan driver, for the viewer
 - optionally libva and a VA-API driver, for the viewer to decode video on the
-  GPU. Without them it decodes on the CPU, as it does when
+  GPU and the host to encode it there, and for H.265 at all. Without them video
+  is H.264, decoded and encoded on the CPU, as it is decoded when
   `GOSHVIEW_SOFTWARE_DECODE=1` is set.
 - Tailscale, for the machine list and for Tailscale mode
 
@@ -366,7 +427,15 @@ tools/test.sh             # everything, inside a private headless sway
 
 `tools/test.sh` also needs sway, swaybg, WirePlumber, grim, wev,
 xdg-desktop-portal, xdg-desktop-portal-wlr and gdbus. The tests of GPU decoding
-skip where VA-API cannot decode, unless `GOSHVIEW_REQUIRE_VAAPI=1` is set.
+skip where VA-API cannot decode, unless `GOSHVIEW_REQUIRE_VAAPI=1` is set, and
+those of GPU encoding where it cannot encode, unless
+`GOSHVIEW_REQUIRE_VAAPI_ENCODE=1` is. `GOSHVIEW_REQUIRE_H265=1` has
+`tools/e2e.sh` insist that host and viewer settle on H.265 on the GPU.
+
+`tools/hevc-conformance.sh` fetches the ITU's H.265 conformance streams (about
+100 MB, into `target/`) and checks that the GPU decodes each to the checksum
+that comes with it. On the Apple M5, 131 of the 136 eight-bit streams match;
+the script's test names the five left out and why.
 
 ## Where things are
 

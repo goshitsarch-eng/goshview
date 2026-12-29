@@ -7,8 +7,9 @@ mod call;
 pub mod discover;
 mod error;
 mod host;
+pub mod transfer;
 
 pub use address::{Address, Route};
 pub use call::{Call, CallOptions, candidates};
 pub use error::Error;
-pub use host::Host;
+pub use host::{Destination, Host, Incoming, Sending};

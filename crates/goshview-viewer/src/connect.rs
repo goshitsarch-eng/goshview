@@ -6,6 +6,7 @@ use std::thread;
 use futures::channel::mpsc::UnboundedSender;
 use goshview_client::{Address, Call, CallOptions, Host};
 use goshview_proto::api;
+use goshview_proto::input::ClipboardFile;
 use goshview_rtc::session::ViewerEvent;
 
 use crate::sound::Sound;
@@ -37,6 +38,12 @@ pub enum Event {
     /// The host's answer to an offer that asked for sound.
     AudioAnswer(Result<String, String>),
     Displays(Vec<api::Display>),
+    /// The host's clipboard holds files, which were asked for.
+    Offered(Vec<ClipboardFile>),
+    /// How sending or saving files ended, for the person to read.
+    Transferred(String),
+    /// What the host says it is sending, or nothing if it would not say.
+    Sending(Option<api::SessionStats>),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -128,6 +135,9 @@ pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
         audio: !muted,
         show_cursor: false,
         max_size: largest,
+        // Only where the GPU decodes it, and the host has said it sends it.
+        h265: goshview_codec::decode::decodes_h265()
+            && status.desktop.codecs.iter().any(|codec| codec == "H265"),
         ..CallOptions::default()
     };
     let decoder = video.clone();

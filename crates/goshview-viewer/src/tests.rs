@@ -11,21 +11,22 @@ use goshui::kit::component::Root;
 use goshui::kit::component::WindowExt as _;
 use goshui::kit::test::{TestQueryExt as _, TestWindowExt as _};
 use goshui::kit::{
-    AppContext as _, Entity, Modifiers, Pixels, Role, Size, TestAppContext, VisualTestContext, px,
-    size,
+    AppContext as _, Entity, ExternalPaths, FileDropEvent, Modifiers, Pixels, Role, Size,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use goshui::platform::Store;
 use goshui::theme::CarbonTheme;
 use goshview_client::Host;
 use goshview_client::discover::{Machine, Machines, Unavailable};
 use goshview_proto::api;
-use goshview_proto::input::ViewerMessage;
+use goshview_proto::input::{ClipboardFile, HostMessage, ViewerMessage};
 use goshview_rtc::session::ViewerEvent;
 use goshview_server::local::Trouble;
 
 use crate::app::{Goshview, Page, Setup};
 use crate::config::{Config, Recent};
 use crate::connect::{Connected, Dial, Event, Failure};
+use crate::files::Transfer;
 use crate::preferences::{self, Preferences};
 use crate::share::Tab;
 use crate::sound::Sound;
@@ -662,6 +663,164 @@ fn the_header_of_a_session_fits_any_width(cx: &mut TestAppContext) {
     }
 }
 
+/// Hands the session on screen a message as its host would send it.
+fn from_host(cx: &mut VisualTestContext, view: &Entity<Goshview>, message: &HostMessage) {
+    let payload = message.encode().expect("a message that can be sent");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let id = this.shown().expect("in a session");
+            let event = Event::Rtc(ViewerEvent::Message {
+                binary: payload.binary,
+                data: payload.data,
+            });
+            this.session_event(id, event, window, cx);
+        });
+    });
+    settle(cx);
+}
+
+fn notice(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> Option<String> {
+    view.update(cx, |view, _| {
+        let session = view.session().expect("in a session");
+        session.notice.as_ref().map(|(notice, _)| notice.clone())
+    })
+}
+
+#[goshui::kit::test]
+fn files_a_host_copies_wait_until_they_are_asked_for(cx: &mut TestAppContext) {
+    let folder = Folder::new("offered");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1280.), px(500.)));
+    settle(cx);
+    let offered = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.session().expect("in a session").offered.len()
+        })
+    };
+    let file = |name: &str| ClipboardFile {
+        size: 5,
+        token: "0".repeat(64),
+        name: name.into(),
+    };
+    from_host(
+        cx,
+        &view,
+        &HostMessage::ClipboardFiles {
+            files: vec![file("a.txt")],
+        },
+    );
+    assert_eq!(offered(cx), 1);
+    assert_eq!(
+        notice(cx, &view).as_deref(),
+        Some("The host copied a file: Get clipboard saves them to Downloads")
+    );
+    let two = vec![file("a.txt"), file("b.txt")];
+    from_host(cx, &view, &HostMessage::ClipboardFiles { files: two });
+    assert_eq!(offered(cx), 2);
+    assert!(
+        notice(cx, &view)
+            .unwrap()
+            .starts_with("The host copied 2 files")
+    );
+    // Nothing was fetched by itself: the button to send files still says so.
+    assert!(cx.update(|window, _| window.try_find_by_label("Send files").is_some()));
+    assert!(cx.update(|window, _| window.try_find_by_label("Stop files").is_none()));
+    // Once the host copies something else, the files are no longer on offer.
+    from_host(
+        cx,
+        &view,
+        &HostMessage::ClipboardText {
+            text: "words".into(),
+        },
+    );
+    assert_eq!(offered(cx), 0);
+    from_host(
+        cx,
+        &view,
+        &HostMessage::ClipboardFiles {
+            files: vec![file("c")],
+        },
+    );
+    from_host(cx, &view, &HostMessage::ClipboardRich);
+    assert_eq!(offered(cx), 0);
+}
+
+/// While files are on their way the button that sent them stops them, and
+/// no others are started.
+#[goshui::kit::test]
+fn files_on_their_way_can_be_stopped_from_where_they_were_sent(cx: &mut TestAppContext) {
+    let folder = Folder::new("sending");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1280.), px(500.)));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find_by_label("Send files").is_some()));
+    let stopped = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            let session = view.session().expect("in a session");
+            session.transfer.as_ref().map(Transfer::is_stopped)
+        })
+    };
+    view.update(cx, |view, cx| {
+        let (session, events) = view.shown_session().expect("in a session");
+        session.transfer = Some(Transfer::idle());
+        session.send_files(vec![PathBuf::from("/another")], events);
+        cx.notify();
+    });
+    settle(cx);
+    assert_eq!(
+        notice(cx, &view).as_deref(),
+        Some("Files are already on their way: wait, or stop them first")
+    );
+    assert_eq!(stopped(cx), Some(false));
+    assert!(cx.update(|window, _| window.try_find_by_label("Send files").is_none()));
+    click(cx, "Stop files");
+    assert_eq!(stopped(cx), Some(true));
+    // It is over when it says so, which is when its thread has let go.
+    assert!(cx.update(|window, _| window.try_find_by_label("Stop files").is_some()));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let id = this.shown().expect("in a session");
+            let ended = Event::Transferred("Stopped.".into());
+            this.session_event(id, ended, window, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(stopped(cx), None);
+    assert_eq!(notice(cx, &view).as_deref(), Some("Stopped."));
+    assert!(cx.update(|window, _| window.try_find_by_label("Send files").is_some()));
+}
+
+/// Files dropped on the picture are for the host, like the ones chosen with
+/// the button.
+#[goshui::kit::test]
+fn files_dropped_on_the_picture_are_sent(cx: &mut TestAppContext) {
+    let folder = Folder::new("dropped");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1280.), px(500.)));
+    settle(cx);
+    // With others on their way, so that nothing is sent to a host that is not
+    // there: the answer shows where the drop went.
+    view.update(cx, |view, _| {
+        view.session().expect("in a session").transfer = Some(Transfer::idle());
+    });
+    let position = point(px(640.), px(300.));
+    let paths = ExternalPaths(smallvec::smallvec![PathBuf::from("/dropped")]);
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    assert_eq!(notice(cx, &view), None);
+    cx.simulate_event(FileDropEvent::Submit { position });
+    settle(cx);
+    assert_eq!(
+        notice(cx, &view).as_deref(),
+        Some("Files are already on their way: wait, or stop them first")
+    );
+}
+
 #[goshui::kit::test]
 fn a_narrow_header_keeps_its_other_controls_in_a_menu(cx: &mut TestAppContext) {
     let folder = Folder::new("folded");
@@ -672,9 +831,9 @@ fn a_narrow_header_keeps_its_other_controls_in_a_menu(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.update(|window, _| window.try_find_by_label("Full screen").is_none()));
     click(cx, "More actions");
-    // Past the two displays and the password to "Send clipboard", with nothing
-    // to send.
-    for _ in 0..4 {
+    // Past the two displays, the password and "Send files" to "Send
+    // clipboard", with nothing to send.
+    for _ in 0..5 {
         press(cx, "down");
     }
     press(cx, "enter");
@@ -891,6 +1050,29 @@ fn a_hidden_session_that_ends_leaves_the_one_on_screen(cx: &mut TestAppContext) 
     });
     settle(cx);
     assert_eq!(tabs(cx, &view), (names(&["two"]), Some("two".into())));
+}
+
+#[goshui::kit::test]
+fn video_that_cannot_be_decoded_starts_the_session_over(cx: &mut TestAppContext) {
+    let folder = Folder::new("not-decoded");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+    let shown = view.read_with(cx, |view, _| view.shown().expect("a session"));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let event = Event::Video(crate::video::VideoEvent::Unsupported);
+            this.session_event(shown, event, window, cx);
+        });
+    });
+    settle(cx);
+    // The same host was asked again, and its tab is back on show.
+    let dialed = fake.dialed();
+    assert_eq!(dialed.len(), 3);
+    assert_eq!(dialed[2].origin, dialed[1].origin);
+    assert_eq!(
+        tabs(cx, &view),
+        (names(&["one", "two"]), Some("two".into()))
+    );
 }
 
 #[goshui::kit::test]

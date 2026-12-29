@@ -3,13 +3,16 @@
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use goshview_client::{Address, Call, CallOptions, Error, Host};
+use goshview_client::transfer::{self, Progress, TransferError, Watch};
+use goshview_client::{Address, Call, CallOptions, Destination, Error, Host};
 use goshview_host::backend::{Desktop, HostBackend};
+use goshview_host::files::Files;
 use goshview_host::pipeline::Media;
 use goshview_media::{
     BoxError, Codec, EncodedFrame, EncoderConfig, Frame, PixelFormat, Pixels, ScreenCapture,
@@ -80,9 +83,18 @@ impl VideoEncoder for Encoder {
     }
 }
 
+/// The files on the stand-in desktop's clipboard.
+static COPIED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 struct FakeDesktop;
 
 impl Desktop for FakeDesktop {
+    fn clipboard_text(&self) -> Result<String, goshview_server::Error> {
+        Ok("copied".into())
+    }
+    fn clipboard_paths(&self) -> Vec<PathBuf> {
+        COPIED.lock().unwrap().clone()
+    }
     fn status(&self) -> api::DesktopStatus {
         api::DesktopStatus {
             codecs: vec!["H264".into()],
@@ -128,7 +140,9 @@ fn serve(name: &str) -> Running {
         std::process::id()
     )));
     std::fs::create_dir(&settings.0).unwrap();
-    let backend = Arc::new(HostBackend::new(FakeDesktop, true));
+    // What viewers send stays out of the folders of whoever runs the tests.
+    let files = Files::in_folders(settings.0.join("Downloads"), settings.0.join("Desktop"));
+    let backend = Arc::new(HostBackend::new(FakeDesktop, true).with_files(files));
     let config = ServerConfig {
         port: 0,
         direct_mode: true,
@@ -243,6 +257,133 @@ fn signs_in_with_the_token_and_watches() {
         host.session_stats(&session),
         Err(Error::Refused { status: 404, .. })
     ));
+}
+
+#[test]
+fn files_go_to_the_host_and_come_back() {
+    let running = serve("files");
+    let port = running.server.port();
+    let root = &running.settings.0;
+    let address = Address::parse(&format!("127.0.0.1:{port}/t/AB12CD")).unwrap();
+    let host = Host::new(address);
+
+    // Nobody who has not signed in sends or fetches anything.
+    let quiet = |_: Progress| {};
+    let never = AtomicBool::new(false);
+    let watch = Watch {
+        progress: &quiet,
+        stop: &never,
+    };
+    let mine = root.join("mine");
+    std::fs::create_dir_all(mine.join("Top/sub")).unwrap();
+    std::fs::create_dir_all(mine.join("Top/empty")).unwrap();
+    std::fs::write(mine.join("Top/sub/a b.txt"), "in a folder").unwrap();
+    let large: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(mine.join("large é.bin"), &large).unwrap();
+    let paths = [mine.join("Top"), mine.join("large é.bin")];
+    let refused = transfer::send(&host, &paths, Destination::Downloads, watch);
+    assert!(matches!(refused, Err(TransferError::Host(error)) if error.needs_token()));
+    assert!(!root.join("Downloads").exists());
+
+    host.connect().unwrap();
+    let most = AtomicU64::new(0);
+    let counting = |progress: Progress| {
+        assert!(progress.bytes <= progress.of_bytes && progress.files <= progress.of_files);
+        most.fetch_max(progress.bytes, Ordering::Relaxed);
+    };
+    let watch = Watch {
+        progress: &counting,
+        stop: &never,
+    };
+    let sent = transfer::send(&host, &paths, Destination::Downloads, watch).unwrap();
+    assert_eq!((sent.files, sent.of_files), (2, 2));
+    assert_eq!(sent.bytes, 3_000_011);
+    assert_eq!(most.load(Ordering::Relaxed), 3_000_011);
+    let arrived = root.join("Downloads");
+    assert_eq!(
+        std::fs::read_to_string(arrived.join("Top/sub/a b.txt")).unwrap(),
+        "in a folder"
+    );
+    assert!(arrived.join("Top/empty").is_dir());
+    assert_eq!(std::fs::read(arrived.join("large é.bin")).unwrap(), large);
+    // Sent again, nothing is replaced.
+    let to_desktop = [mine.join("large é.bin")];
+    transfer::send(&host, &to_desktop, Destination::Downloads, watch).unwrap();
+    assert!(arrived.join("large é (2).bin").exists());
+    transfer::send(&host, &to_desktop, Destination::Desktop, watch).unwrap();
+    assert!(root.join("Desktop/large é.bin").exists());
+
+    // Stopped part of the way, a file leaves nothing on the host.
+    let stop = AtomicBool::new(false);
+    let stopping = |progress: Progress| {
+        if progress.bytes > 1_000_000 {
+            stop.store(true, Ordering::Release);
+        }
+    };
+    let stopped = Watch {
+        progress: &stopping,
+        stop: &stop,
+    };
+    std::fs::write(mine.join("stopped.bin"), &large).unwrap();
+    let cut = transfer::send(
+        &host,
+        &[mine.join("stopped.bin")],
+        Destination::Downloads,
+        stopped,
+    );
+    assert!(matches!(cut, Err(TransferError::Stopped)));
+    let deadline = Instant::now() + WAIT;
+    let left = || {
+        std::fs::read_dir(&arrived)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains("stopped"))
+    };
+    while left() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!left(), "half a file was kept");
+
+    // The other way: what is copied on the host is on offer, and fetched.
+    *COPIED.lock().unwrap() = vec![arrived.join("large é.bin"), arrived.join("Top/sub/a b.txt")];
+    let contents = host.clipboard_contents().unwrap();
+    assert_eq!(contents.text, "copied");
+    let names: Vec<_> = contents
+        .files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["large é.bin", "a b.txt"]);
+    assert_eq!(contents.files[0].size, 3_000_000);
+    let fetched = root.join("fetched");
+    std::fs::write(root.join("a b.txt"), "not this").unwrap();
+    let saved = transfer::fetch(&host, &contents.files, &fetched, watch).unwrap();
+    assert_eq!(
+        saved,
+        [fetched.join("large é.bin"), fetched.join("a b.txt")]
+    );
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), large);
+    assert_eq!(std::fs::read_to_string(&saved[1]).unwrap(), "in a folder");
+    let again = transfer::fetch(&host, &contents.files[1..], &fetched, watch).unwrap();
+    assert_eq!(again, [fetched.join("a b (2).txt")]);
+    // A token nobody was given fetches nothing, and neither does one of ours
+    // without the sign-in.
+    let guess = "0".repeat(64);
+    assert!(matches!(
+        host.download(&guess),
+        Err(Error::Refused { status: 404, .. })
+    ));
+    let stranger = Host::new(Address::parse(&format!("http://127.0.0.1:{port}")).unwrap());
+    assert!(
+        matches!(stranger.download(&contents.files[0].token), Err(error) if error.needs_token())
+    );
+    // Fetching stopped part of the way keeps no half file either.
+    stop.store(false, Ordering::Release);
+    let partial = root.join("partial");
+    let cut = transfer::fetch(&host, &contents.files[..1], &partial, stopped);
+    assert!(matches!(cut, Err(TransferError::Stopped)));
+    assert_eq!(std::fs::read_dir(&partial).unwrap().count(), 0);
+    COPIED.lock().unwrap().clear();
 }
 
 #[test]

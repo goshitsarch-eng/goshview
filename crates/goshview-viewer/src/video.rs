@@ -5,7 +5,8 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use goshview_codec::decode::{DecodeError, Decoder};
+use goshview_codec::decode::{Codec, DecodeError, Decoder};
+use goshview_rtc::VideoCodec;
 use goshview_rtc::rtp::AccessUnit;
 
 /// Access units waiting to be decoded before the decoder is judged too slow.
@@ -18,6 +19,7 @@ pub struct Picture {
     pub bgra: Vec<u8>,
     /// Decoded on the GPU.
     pub hardware: bool,
+    pub codec: VideoCodec,
 }
 
 /// What the decoder tells the application.
@@ -27,6 +29,9 @@ pub enum VideoEvent {
     Picture,
     /// Nothing more can be shown until the host sends a keyframe.
     KeyframeNeeded,
+    /// The host's H.265 is more than this computer decodes. A session started
+    /// now would be in H.264.
+    Unsupported,
     Failed(String),
 }
 
@@ -109,7 +114,7 @@ fn decode(
     shared: &Shared,
     notify: &(dyn Fn(VideoEvent) + Send + Sync),
 ) {
-    let mut decoder: Option<Decoder> = None;
+    let mut decoder: Option<(VideoCodec, Decoder)> = None;
     // The planes of the picture handed on last.
     let mut shown = Vec::new();
     for unit in units {
@@ -118,21 +123,33 @@ fn decode(
                 continue;
             }
             shared.broken.store(false, Ordering::Release);
-            if let Some(active) = &mut decoder
+            if let Some((_, active)) = &mut decoder
                 && active.reset().is_err()
             {
                 decoder = None;
             }
         }
+        // A session's codec can change when it is negotiated again.
+        decoder = decoder.filter(|(codec, _)| *codec == unit.codec);
         let active = match &mut decoder {
-            Some(active) => active,
-            None => match Decoder::new() {
-                Ok(new) => decoder.insert(new),
-                Err(error) => {
-                    notify(VideoEvent::Failed(error.to_string()));
-                    return;
+            Some((_, active)) => active,
+            None => {
+                let codec = match unit.codec {
+                    VideoCodec::H264 => Codec::H264,
+                    VideoCodec::H265 => Codec::H265,
+                };
+                match Decoder::for_codec(codec) {
+                    Ok(new) => &mut decoder.insert((unit.codec, new)).1,
+                    Err(DecodeError::Unsupported) => {
+                        notify(VideoEvent::Unsupported);
+                        return;
+                    }
+                    Err(error) => {
+                        notify(VideoEvent::Failed(error.to_string()));
+                        return;
+                    }
                 }
-            },
+            }
         };
         let decoded = active.decode(&unit.data).map(|picture| {
             let changed = picture.filter(|picture| picture.differs_from(&mut shown));
@@ -149,6 +166,7 @@ fn decode(
                     height,
                     bgra,
                     hardware: active.is_hardware(),
+                    codec: unit.codec,
                 };
                 let waiting = shared
                     .newest
@@ -165,7 +183,11 @@ fn decode(
                 shared.broken.store(true, Ordering::Release);
                 notify(VideoEvent::KeyframeNeeded);
             }
-            Err(error @ (DecodeError::Unavailable | DecodeError::Unsupported)) => {
+            Err(DecodeError::Unsupported) => {
+                notify(VideoEvent::Unsupported);
+                return;
+            }
+            Err(error @ DecodeError::Unavailable) => {
                 notify(VideoEvent::Failed(error.to_string()));
                 return;
             }

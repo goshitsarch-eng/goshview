@@ -42,6 +42,11 @@ pub(crate) fn secret_eq(candidate: &str, expected: &str) -> bool {
     !expected.is_empty() && bool::from(candidate.as_bytes().ct_eq(expected.as_bytes()))
 }
 
+/// A name for a file on offer that nobody can guess: 64 hex digits.
+pub fn download() -> io::Result<String> {
+    random_hex::<32>()
+}
+
 /// A new direct network token.
 pub fn generate() -> io::Result<String> {
     Ok(random_bytes::<SHORT>()?

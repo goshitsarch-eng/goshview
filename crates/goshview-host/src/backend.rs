@@ -1,23 +1,26 @@
 //! What the signaling server asks of this host: sessions, and through a
 //! [`Desktop`] the parts that differ between systems.
 
+use std::io::Read;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
 use goshview_proto::api;
-use goshview_proto::input::HostMessage;
+use goshview_proto::input::{ClipboardFile, HostMessage};
 use goshview_rtc::VideoCodec;
 use goshview_rtc::sdp::CodecPreference;
 use goshview_rtc::session::driver::Socket;
 use goshview_rtc::session::{HostConfig, HostSession};
 use goshview_server::backend::{
-    ClipboardWrite, Codec, DisplaySwitch, Negotiated, Offer, SessionInfo, SessionState,
-    StreamUpdate, VirtualDisplaySize,
+    ClipboardWrite, Codec, DisplaySwitch, Download, Negotiated, Offer, SessionInfo, SessionState,
+    StreamUpdate, Upload, VirtualDisplaySize,
 };
 use goshview_server::{Backend, CloseReason, Error, ServerHandle, Session};
 
+use crate::files::Files;
 use crate::fit::{EncoderSizes, h264_limits, hevc_limits};
 use crate::pipeline::{Media, MediaSession, SessionNotice, StreamChange, StreamSettings};
 
@@ -42,6 +45,14 @@ pub trait Desktop: Send + Sync + 'static {
         None
     }
 
+    /// Whether an encoder for `codec` would start just now. A GPU runs only
+    /// so many at once, and nothing but the GPU encodes H.265: a session
+    /// that agreed on it with none to be had would show no picture at all.
+    fn encoder_free(&self, codec: VideoCodec) -> bool {
+        let _ = codec;
+        true
+    }
+
     fn create_virtual_display(&self, size: VirtualDisplaySize) -> Result<api::Display, Error> {
         let _ = size;
         Err(Error::not_supported())
@@ -56,6 +67,11 @@ pub trait Desktop: Send + Sync + 'static {
         Err(Error::not_supported())
     }
 
+    /// The files on the clipboard, when files are what it holds.
+    fn clipboard_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     fn set_clipboard(&self, write: ClipboardWrite) -> Result<api::ClipboardResponse, Error> {
         let _ = write;
         Err(Error::not_supported())
@@ -64,6 +80,8 @@ pub trait Desktop: Send + Sync + 'static {
 
 pub struct HostBackend<D> {
     desktop: D,
+    /// Where viewers' files go, and which are offered to them.
+    files: Files,
     /// Send media to any address, not only to Tailscale's.
     allow_local: bool,
     /// Set once the server is running.
@@ -74,9 +92,16 @@ impl<D: Desktop> HostBackend<D> {
     pub fn new(desktop: D, allow_local: bool) -> Self {
         Self {
             desktop,
+            files: Files::for_user(),
             allow_local,
             server: Arc::default(),
         }
+    }
+
+    /// Keeps viewers' files somewhere other than the user's own folders.
+    pub fn with_files(mut self, files: Files) -> Self {
+        self.files = files;
+        self
     }
 
     /// Lets sessions report back to the server, so that it can slow file
@@ -95,10 +120,9 @@ impl<D: Desktop> HostBackend<D> {
             min_bitrate_bps: MIN_BITRATE_BPS,
             mtu: MTU,
             tailscale_only: !offer.direct && !self.allow_local,
-            preferred_codec: match offer.codec {
-                Codec::H264 => CodecPreference::H264,
-                Codec::H265 => CodecPreference::H265,
-            },
+            preferred_codec: preference(offer.codec, can_encode("H265"), || {
+                self.desktop.encoder_free(VideoCodec::H265)
+            }),
         };
         let (session, answer) = HostSession::new(
             &config,
@@ -144,6 +168,16 @@ impl<D: Desktop> HostBackend<D> {
                 media: self.desktop.media(&offer.display.id),
             },
         ))
+    }
+}
+
+/// What to settle on with a viewer that would like `wanted`. H.265 only if
+/// this host encodes it at all and has an encoder to spare for it now, which
+/// is found out last: it means starting one.
+fn preference(wanted: Codec, encodes_h265: bool, free: impl FnOnce() -> bool) -> CodecPreference {
+    match wanted {
+        Codec::H265 if encodes_h265 && free() => CodecPreference::H265,
+        _ => CodecPreference::H264,
     }
 }
 
@@ -201,8 +235,36 @@ impl<D: Desktop> Backend for HostBackend<D> {
         self.desktop.clipboard_text()
     }
 
+    fn clipboard_files(&self) -> Vec<ClipboardFile> {
+        let paths = self.desktop.clipboard_paths();
+        self.files.offer(&paths, goshview_server::token::download)
+    }
+
     fn set_clipboard(&self, write: ClipboardWrite) -> Result<api::ClipboardResponse, Error> {
         self.desktop.set_clipboard(write)
+    }
+
+    /// Wherever on the screen files are dropped, they go to Downloads.
+    fn drop_target(
+        &self,
+        _x: f64,
+        _y: f64,
+        _display: Option<&str>,
+    ) -> Result<api::DropTarget, Error> {
+        Ok(api::DropTarget {
+            kind: "downloads".to_owned(),
+            label: "Downloads".to_owned(),
+            paste_shortcut: "Ctrl+V".to_owned(),
+            ..api::DropTarget::default()
+        })
+    }
+
+    fn upload(&self, upload: Upload, body: &mut dyn Read) -> Result<api::UploadResult, Error> {
+        self.files.store(&upload, body)
+    }
+
+    fn download(&self, token: &str) -> Result<Download, Error> {
+        self.files.open(token)
     }
 }
 
@@ -378,5 +440,24 @@ impl Session for ViewerHandle {
             media.send_message(&notice);
         }
         drop(media);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn h265_is_agreed_only_with_an_encoder_to_spare() {
+        let h265 = |encodes, free| preference(Codec::H265, encodes, || free);
+        assert_eq!(h265(true, true), CodecPreference::H265);
+        // Both of the GPU's encoders busy with other viewers.
+        assert_eq!(h265(true, false), CodecPreference::H264);
+        assert_eq!(h265(false, true), CodecPreference::H264);
+        // Nothing is started to find out what was not asked for, or what
+        // this host never encodes.
+        let never = || -> bool { panic!("an encoder was started") };
+        assert_eq!(preference(Codec::H264, true, never), CodecPreference::H264);
+        assert_eq!(preference(Codec::H265, false, never), CodecPreference::H264);
     }
 }

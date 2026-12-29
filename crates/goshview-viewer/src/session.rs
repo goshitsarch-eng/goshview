@@ -1,20 +1,21 @@
 //! The session screen: the host's picture under a header of controls, and
 //! input going back.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use goshui::CarbonIcon;
-use goshui::controls::{Button, ButtonKind, ContentSwitcher, ControlSize, IconButton};
+use goshui::controls::{Button, ButtonKind, ContentSwitcher, ControlSize, FileDialog, IconButton};
 use goshui::kit::component::WindowExt as _;
 use goshui::kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, Corners, CursorStyle, Decorations,
-    InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    ParentElement as _, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, Styled as _,
-    Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, size,
+    ExternalPaths, InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, ParentElement as _, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
+    Styled as _, Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, size,
 };
 use goshui::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use goshui::own_controls::readable;
@@ -22,13 +23,17 @@ use goshui::shell::Header;
 use goshui::theme::{scaled, scaled_px};
 use goshview_client::{Call, CallOptions, Host};
 use goshview_proto::api;
-use goshview_proto::input::{HostMessage, ModifierBits, ViewerMessage};
+use goshview_proto::desktop::{UserFolder, user_folder};
+use goshview_proto::input::{ClipboardFile, HostMessage, ModifierBits, ViewerMessage};
+use goshview_rtc::VideoCodec;
 use goshview_rtc::session::ViewerEvent;
 
 use crate::app::{Goshview, chord};
 use crate::connect::{Connected, Event, Events, hang_up, turn_sound_on};
+use crate::files::Transfer;
 use crate::input::{Fit, Held, button_number, cursor_style};
 use crate::keyboard::{KeyEvent, Stroke, code_for_key_name};
+use crate::pace::Pace;
 use crate::sound::Sound;
 use crate::video::{Picture, Video, VideoEvent};
 
@@ -56,7 +61,13 @@ const WINDOW_BUTTONS: f32 = 102.;
 type Run = fn(&mut Goshview, &mut Window, &mut Context<Goshview>);
 
 /// The controls of the header that go behind one button in a narrow window.
-const LESS_USED: [(&str, &str, CarbonIcon, Run); 3] = [
+const LESS_USED: [(&str, &str, CarbonIcon, Run); 4] = [
+    (
+        "send-files",
+        "Send files",
+        CarbonIcon::Attachment,
+        |this, window, cx| this.choose_files(window, cx),
+    ),
     (
         "send-clipboard",
         "Send clipboard",
@@ -78,17 +89,17 @@ const LESS_USED: [(&str, &str, CarbonIcon, Run); 3] = [
 ];
 
 /// A control's words and sign as things stand: full screen is left the way it
-/// is entered.
+/// is entered, and files on their way are stopped where they were started.
 fn now(
-    window: &Window,
+    (fullscreen, transferring): (bool, bool),
     id: &str,
     label: &'static str,
     icon: CarbonIcon,
 ) -> (&'static str, CarbonIcon) {
-    if id == "fullscreen" && window.is_fullscreen() {
-        ("Leave full screen", CarbonIcon::Minimize)
-    } else {
-        (label, icon)
+    match id {
+        "fullscreen" if fullscreen => ("Leave full screen", CarbonIcon::Minimize),
+        "send-files" if transferring => ("Stop files", CarbonIcon::Close),
+        _ => (label, icon),
     }
 }
 
@@ -195,6 +206,7 @@ pub struct Session {
     size: (u32, u32),
     /// The last picture was decoded on the GPU.
     hardware: bool,
+    codec: VideoCodec,
     /// Pictures replaced since the last draw, still in the graphics memory.
     old: Vec<Arc<RenderImage>>,
     /// Where in the window the picture may be drawn, as last laid out.
@@ -205,6 +217,17 @@ pub struct Session {
     status: String,
     /// The video received when the status line was last written, and when.
     counted: (u64, Instant),
+    /// The pictures a second asked of the host while it is on screen.
+    pace: Pace,
+    /// When the host was last asked what it sends, and whether it has yet to
+    /// answer.
+    asked: (Instant, bool),
+    /// What the host last said it encodes with.
+    encoder: String,
+    /// The files the host last said are on its clipboard, to be had from it.
+    pub(crate) offered: Vec<ClipboardFile>,
+    /// Files on their way, to the host or from it.
+    pub(crate) transfer: Option<Transfer>,
     pub(crate) notice: Option<(String, Instant)>,
     /// The attempt that opened it, which its events are marked with.
     pub id: u64,
@@ -257,6 +280,9 @@ pub fn session_keys(window: &mut Window, cx: &mut Context<Goshview>) -> Subscrip
     })
 }
 
+/// How often a host is asked what it sends, to set the rate asked of it.
+const PACE_EVERY: Duration = Duration::from_secs(2);
+
 /// What runs while any session is open: collecting raw keys, and keeping the
 /// line about the picture current.
 pub fn session_tasks(window: &mut Window, cx: &mut Context<Goshview>) -> [Task<()>; 2] {
@@ -273,8 +299,10 @@ pub fn session_tasks(window: &mut Window, cx: &mut Context<Goshview>) -> [Task<(
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let updated = this.update(cx, |this, cx| {
-                if let Some(session) = this.session() {
+                let events = this.shown().map(|id| this.events_for(id));
+                if let (Some(session), Some(events)) = (this.session(), events) {
                     session.refresh_status();
+                    session.ask_what_is_sent(events);
                     cx.notify();
                 }
             });
@@ -305,6 +333,7 @@ impl Session {
             picture: None,
             size: (16, 9),
             hardware: false,
+            codec: VideoCodec::H264,
             old: Vec::new(),
             area: Bounds::default(),
             cursor: CursorStyle::Arrow,
@@ -312,6 +341,11 @@ impl Session {
             buttons: 0,
             status: "Waiting for the picture…".into(),
             counted: (0, Instant::now()),
+            pace: Pace::new(CallOptions::default().fps),
+            asked: (Instant::now(), false),
+            encoder: String::new(),
+            offered: Vec::new(),
+            transfer: None,
             notice: None,
             id,
             origin,
@@ -330,7 +364,17 @@ impl Session {
             return;
         };
         let size = (picture.width, picture.height);
-        self.hardware = picture.hardware;
+        let how = (picture.codec, picture.hardware);
+        if self.picture.is_none() || how != (self.codec, self.hardware) {
+            // For whoever started it from a terminal to see what is in use.
+            eprintln!(
+                "goshview: {}: {} video, decoded on the {}",
+                self.name,
+                codec_name(how.0),
+                decoder_name(how.1)
+            );
+        }
+        (self.codec, self.hardware) = how;
         if let Some(image) = render_image(picture) {
             self.old.extend(self.picture.replace(image));
             self.size = size;
@@ -356,12 +400,16 @@ impl Session {
                 turn_sound_on(&self.sound, events.clone());
             }
         }
-        // Back on screen, what connecting asked for.
+        // Back on screen, what its network was last found to carry.
         let fps = if hidden {
-            HIDDEN_FPS
+            HIDDEN_FPS.min(self.pace.rate())
         } else {
-            CallOptions::default().fps
+            self.pace.rate()
         };
+        self.ask_for_rate(fps, events);
+    }
+
+    fn ask_for_rate(&self, fps: u32, events: Events) {
         self.in_background(events, move |host, session| {
             let request = api::StreamRequest {
                 fps: Some(fps),
@@ -371,6 +419,46 @@ impl Session {
             let _ = host.change_stream(session, &request);
             Ok(None)
         });
+    }
+
+    /// Asks the host, every so often, what it is sending. The answer comes as
+    /// [`Event::Sending`].
+    fn ask_what_is_sent(&mut self, events: Events) {
+        let (when, waiting) = self.asked;
+        if self.hidden || waiting || when.elapsed() < PACE_EVERY || self.picture.is_none() {
+            return;
+        }
+        let Some(session) = self.call.as_ref().map(|c| c.session_id().to_owned()) else {
+            return;
+        };
+        self.asked = (Instant::now(), true);
+        let host = Arc::clone(&self.host);
+        thread::spawn(move || events.send(Event::Sending(host.session_stats(&session).ok())));
+    }
+
+    /// Asks for fewer pictures when the host has too few bits for them all to
+    /// be sharp, and for more again when it has plenty.
+    fn take_what_is_sent(&mut self, sent: Option<api::SessionStats>, events: Events) {
+        self.asked.1 = false;
+        let Some(sent) = sent.filter(|_| !self.hidden) else {
+            return;
+        };
+        // Once, and again if the host turns to another: it says much about
+        // why a picture is slow or soft.
+        if sent.encoder_implementation != self.encoder {
+            self.encoder = sent.encoder_implementation;
+            eprintln!(
+                "goshview: {}: the host encodes with {}",
+                self.name, self.encoder
+            );
+        }
+        let (width, height) = (sent.frame_width, sent.frame_height);
+        if let Some(fps) = self
+            .pace
+            .check(sent.target_bitrate, width, height, self.codec)
+        {
+            self.ask_for_rate(fps, events);
+        }
     }
 
     pub fn close(mut self, window: &mut Window) {
@@ -444,6 +532,47 @@ impl Session {
         self.notice = Some((notice.into(), Instant::now()));
     }
 
+    /// Sends files and folders to the host's Downloads folder, unless others
+    /// are on their way.
+    pub fn send_files(&mut self, paths: Vec<PathBuf>, events: Events) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.transfer.is_some() {
+            self.say("Files are already on their way: wait, or stop them first");
+            return;
+        }
+        self.notice = None;
+        self.transfer = Some(Transfer::send(Arc::clone(&self.host), paths, events));
+    }
+
+    /// Saves the files the host has on its clipboard into the Downloads
+    /// folder here.
+    fn save_files(&mut self, offered: Vec<ClipboardFile>, events: Events) {
+        if self.transfer.is_some() {
+            self.say("Files are already on their way: wait, or stop them first");
+            return;
+        }
+        self.notice = None;
+        let folder = user_folder(UserFolder::Downloads);
+        let host = Arc::clone(&self.host);
+        self.transfer = Some(Transfer::fetch(host, offered, folder, events));
+    }
+
+    /// Stops the files on their way. Whether there were any.
+    fn stop_files(&mut self) -> bool {
+        self.transfer.as_ref().map(Transfer::stop).is_some()
+    }
+
+    /// The line about the picture, or about what matters more just now.
+    fn line(&self) -> String {
+        match (&self.notice, &self.transfer) {
+            (Some((notice, _)), _) => notice.clone(),
+            (None, Some(transfer)) => transfer.line(),
+            (None, None) => self.status.clone(),
+        }
+    }
+
     /// Plays the host's sound or stops, asking for it first if need be.
     /// Returns whether it is now on.
     fn toggle_sound(&mut self, events: Events) -> bool {
@@ -504,9 +633,15 @@ impl Session {
         let bits = self.counted.0.saturating_sub(before) as f64 * 8.0;
         let rate = bits / since.elapsed().as_secs_f64().max(0.001) / 1e6;
         self.status = if self.picture.is_some() {
-            let decoder = if self.hardware { "GPU" } else { "CPU" };
+            let (codec, decoder) = (codec_name(self.codec), decoder_name(self.hardware));
+            // Only when it is not all the pictures there could be.
+            let pace = if self.pace.is_full() {
+                String::new()
+            } else {
+                format!("  {} a second to stay sharp", self.pace.rate())
+            };
             format!(
-                "{}×{}  {:.0} ms  {rate:.1} Mbit/s  decoding on the {decoder}",
+                "{}×{}  {:.0} ms  {rate:.1} Mbit/s  {codec} decoded on the {decoder}{pace}",
                 self.size.0, self.size.1, stats.rtt_ms
             )
         } else {
@@ -541,6 +676,17 @@ impl Session {
             Err(error) => events.send(Event::Notice(error.to_string())),
         });
     }
+}
+
+fn codec_name(codec: VideoCodec) -> &'static str {
+    match codec {
+        VideoCodec::H264 => "H.264",
+        VideoCodec::H265 => "H.265",
+    }
+}
+
+fn decoder_name(hardware: bool) -> &'static str {
+    if hardware { "GPU" } else { "CPU" }
 }
 
 /// The things to do with a saved password besides typing it.
@@ -737,6 +883,10 @@ impl Goshview {
                     call.request_keyframe();
                 }
             }
+            Event::Video(VideoEvent::Unsupported) => {
+                self.restart_in_h264(id, window, cx);
+                return;
+            }
             Event::Video(VideoEvent::Failed(why)) => end = Some(why),
             Event::Rtc(ViewerEvent::Disconnected) => {
                 end = Some("The host ended the session".into());
@@ -746,8 +896,21 @@ impl Goshview {
                     session.cursor = cursor_style(&cursor);
                 }
                 Some(HostMessage::ClipboardText { text }) if shown => {
+                    session.offered.clear();
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
+                // Not fetched until asked for: they may be large.
+                Some(HostMessage::ClipboardFiles { files }) => {
+                    let count = match files.len() {
+                        1 => "a file".to_owned(),
+                        count => format!("{count} files"),
+                    };
+                    session.offered = files;
+                    session.say(format!(
+                        "The host copied {count}: Get clipboard saves them to Downloads"
+                    ));
+                }
+                Some(HostMessage::ClipboardRich) => session.offered.clear(),
                 Some(HostMessage::ClipboardTextFetch) if shown => {
                     session.in_background(events, |host, _| {
                         Ok(Some(Event::Clipboard(host.clipboard()?)))
@@ -778,6 +941,12 @@ impl Goshview {
             Event::AudioAnswer(answer) => session.take_audio_answer(answer),
             Event::Switched(id) => session.display_id = id,
             Event::Displays(displays) => session.displays = displays,
+            Event::Offered(offered) => session.save_files(offered, events),
+            Event::Transferred(outcome) => {
+                session.transfer = None;
+                session.say(outcome);
+            }
+            Event::Sending(sent) => session.take_what_is_sent(sent, events),
         }
         if let Some(why) = end {
             self.close_tab(id, Some(why), window, cx);
@@ -882,11 +1051,69 @@ impl Goshview {
         }
     }
 
+    /// Fetches what the host has copied: its text onto the clipboard here,
+    /// its files into the Downloads folder.
     fn get_clipboard(&mut self) {
-        if let Some((session, events)) = self.shown_session() {
-            session.in_background(events, |host, _| {
-                Ok(Some(Event::Clipboard(host.clipboard()?)))
+        let Some((session, events)) = self.shown_session() else {
+            return;
+        };
+        // An original host said so itself when files were copied. They stay
+        // on offer for as long as they are what it has copied.
+        if !session.offered.is_empty() {
+            let offered = session.offered.clone();
+            session.save_files(offered, events);
+            return;
+        }
+        session.in_background(events, |host, _| {
+            let contents = host.clipboard_contents()?;
+            Ok(Some(match contents.files.is_empty() {
+                true => Event::Clipboard(contents.text),
+                false => Event::Offered(contents.files),
+            }))
+        });
+    }
+
+    /// Asks which files to send, or stops the ones on their way.
+    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((session, _)) = self.shown_session() else {
+            return;
+        };
+        if session.stop_files() {
+            return;
+        }
+        let id = session.id;
+        let chosen = FileDialog::new().multiple().open(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update(cx, |this, cx| {
+                let events = this.events_for(id);
+                let Some(session) = this.tab(id) else {
+                    return;
+                };
+                match chosen {
+                    Ok(Some(chosen)) => {
+                        if !chosen.refused.is_empty() {
+                            session.say("Some of those files cannot be read");
+                        }
+                        session.send_files(chosen.files, events);
+                    }
+                    Ok(None) => {}
+                    // No file chooser on this desktop: dropping still works.
+                    Err(error) => session.say(format!(
+                        "{error}. Files dropped on the picture are sent too."
+                    )),
+                }
+                cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Sends what was dropped on the picture.
+    fn drop_files(&mut self, dropped: &ExternalPaths, cx: &mut Context<Self>) {
+        if let Some((session, events)) = self.shown_session() {
+            session.send_files(dropped.paths().to_vec(), events);
+            cx.notify();
         }
     }
 
@@ -930,10 +1157,8 @@ impl Goshview {
         let Some(session) = self.session() else {
             return div().into_any_element();
         };
-        let status = match &session.notice {
-            Some((notice, _)) => notice.clone(),
-            None => session.status.clone(),
-        };
+        let status = session.line();
+        let state = (window.is_fullscreen(), session.transfer.is_some());
         let sound = session.sound.is_on();
         let (name, origin) = (session.name.clone(), session.origin.clone());
         let saved = self.config.logins.contains(&origin);
@@ -1021,7 +1246,7 @@ impl Goshview {
         if room.folded {
             let view = cx.weak_entity();
             let less_used =
-                LESS_USED.map(|(id, label, icon, run)| (now(window, id, label, icon).0, run));
+                LESS_USED.map(|(id, label, icon, run)| (now(state, id, label, icon).0, run));
             header = header.end(
                 IconButton::new("more", CarbonIcon::OverflowMenuVertical, "More actions")
                     .dropdown_menu(move |mut menu, _, _| {
@@ -1061,7 +1286,7 @@ impl Goshview {
             );
         } else {
             for (id, label, icon, run) in LESS_USED {
-                let (label, icon) = now(window, id, label, icon);
+                let (label, icon) = now(state, id, label, icon);
                 header = header.end(control(id, label, icon, ButtonKind::Ghost, run, cx));
             }
             header = header.end(
@@ -1144,6 +1369,9 @@ impl Goshview {
                 );
         }
         screen
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+                this.drop_files(dropped, cx);
+            }))
             .on_mouse_move(cx.listener(|this, event, _, _| this.pointer_move(event)))
             .on_scroll(cx.listener(|this, event, _, _| this.scroll(event)))
             .into_any_element()

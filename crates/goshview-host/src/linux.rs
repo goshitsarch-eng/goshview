@@ -26,6 +26,8 @@ use crate::fit::EncoderSizes;
 use crate::pipeline::{CaptureRequest, Injector, Make, MakeCapture, Media};
 
 const TEXT: &str = "text/plain;charset=utf-8";
+/// How a clipboard names the files it holds.
+const FILES: &str = "text/uri-list";
 
 #[derive(Default)]
 pub struct LinuxDesktop {
@@ -289,6 +291,25 @@ impl Desktop for LinuxDesktop {
         }
     }
 
+    fn encoder_free(&self, codec: VideoCodec) -> bool {
+        // Software stands behind the GPU for H.264, and behind nothing else.
+        if codec != VideoCodec::H265 {
+            return true;
+        }
+        // A small one, started and let go: there is no other way to ask.
+        let trial = EncoderConfig {
+            codec: Codec::H265,
+            width: 640,
+            height: 360,
+            fps: 30,
+            bitrate_bps: 1_000_000,
+            h264_profile_idc: 0,
+            h264_profile_iop: 0,
+            hdr: false,
+        };
+        Encoder::new(trial).is_ok()
+    }
+
     fn encoder_sizes(&self, codec: VideoCodec) -> Option<EncoderSizes> {
         let codec = match codec {
             VideoCodec::H264 => Codec::H264,
@@ -339,6 +360,18 @@ impl Desktop for LinuxDesktop {
             Err(error) => {
                 Err(Error::internal("Could not read the clipboard.").with_detail(error.to_string()))
             }
+        }
+    }
+
+    fn clipboard_paths(&self) -> Vec<std::path::PathBuf> {
+        let Ok(clipboard) = self.clipboard() else {
+            return Vec::new();
+        };
+        match clipboard.read(Some(FILES)) {
+            Ok(Contents::Data { mime, data }) if mime == FILES => {
+                crate::files::listed(&String::from_utf8_lossy(&data))
+            }
+            _ => Vec::new(),
         }
     }
 

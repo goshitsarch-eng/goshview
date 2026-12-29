@@ -24,6 +24,7 @@ pub struct AccessUnit {
     pub rtp_timestamp: u32,
     /// Contains an IDR (H.264) or IRAP (H.265) slice.
     pub keyframe: bool,
+    pub codec: VideoCodec,
 }
 
 /// The access unit being assembled.
@@ -369,6 +370,7 @@ impl Depacketizer {
             data: std::mem::replace(&mut a.data, Vec::with_capacity(size)),
             rtp_timestamp: a.timestamp,
             keyframe: a.keyframe,
+            codec: self.codec,
         })
     }
 }

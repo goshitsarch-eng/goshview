@@ -24,6 +24,8 @@ pub struct CallOptions {
     pub audio: bool,
     /// The largest picture wanted.
     pub max_size: Option<(u32, u32)>,
+    /// Take H.265 from a host that prefers to send it. H.264 is always taken.
+    pub h265: bool,
     /// Identifies this viewer; a host drops other viewers' sessions when a new
     /// one arrives.
     pub client_id: String,
@@ -40,6 +42,7 @@ impl Default for CallOptions {
             show_cursor: true,
             audio: false,
             max_size: None,
+            h265: false,
             client_id: String::new(),
         }
     }
@@ -104,7 +107,11 @@ impl Call {
             return Err(Error::Unreachable(why.into()));
         }
         let config = ViewerConfig {
-            codecs: vec![OfferCodec::H264_BASELINE],
+            codecs: if options.h265 {
+                vec![OfferCodec::H265_MAIN, OfferCodec::H264_BASELINE]
+            } else {
+                vec![OfferCodec::H264_BASELINE]
+            },
             audio: options.audio,
             tailscale_only: route == Route::Tailnet,
         };
@@ -120,7 +127,7 @@ impl Call {
             switch_direction: false,
             client_id: Some(options.client_id.clone()).filter(|id| !id.is_empty()),
             codec: None,
-            preferred_codec: None,
+            preferred_codec: options.h265.then(|| "H265".to_owned()),
             hevc_level: None,
             max_width: options.max_size.map(|s| s.0),
             max_height: options.max_size.map(|s| s.1),

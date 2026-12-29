@@ -33,7 +33,8 @@ pub(super) fn drop_target(app: &App, request: &mut Request<'_>) -> Result<Respon
 pub(super) fn clipboard(app: &App, request: &mut Request<'_>) -> Result<Response, Error> {
     if request.head.method == "GET" {
         let text = app.backend.clipboard_text()?;
-        return Ok(Response::ok(&api::ClipboardText { text }));
+        let files = app.backend.clipboard_files();
+        return Ok(Response::ok(&api::ClipboardText { text, files }));
     }
     let write = clipboard_write(&object(app, request)?)?;
     Ok(Response::ok(&app.backend.set_clipboard(write)?))

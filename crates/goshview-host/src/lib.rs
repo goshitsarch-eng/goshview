@@ -3,6 +3,7 @@
 
 mod audio;
 pub mod backend;
+pub mod files;
 pub mod fit;
 #[cfg(target_os = "linux")]
 pub mod linux;

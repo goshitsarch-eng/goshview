@@ -39,6 +39,7 @@ use std::io::Read;
 use std::net::IpAddr;
 
 use goshview_proto::api;
+use goshview_proto::input::ClipboardFile;
 
 /// A request the backend could not carry out, as the caller sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -466,6 +467,12 @@ pub trait Backend: Send + Sync {
 
     fn clipboard_text(&self) -> Result<String, Error> {
         Err(Error::not_supported())
+    }
+
+    /// The files on the clipboard, offered for [`download`](Self::download).
+    /// Asked for with the clipboard's text, and empty when it holds none.
+    fn clipboard_files(&self) -> Vec<ClipboardFile> {
+        Vec::new()
     }
 
     fn set_clipboard(&self, write: ClipboardWrite) -> Result<api::ClipboardResponse, Error> {

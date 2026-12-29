@@ -714,6 +714,34 @@ impl Goshview {
     }
 
     /// Ends the session `id`. `why` says so where nobody asked for it.
+    /// Starts a session over whose H.265 turned out to be more than this
+    /// computer decodes. The new one is in H.264: H.265 is not asked for again
+    /// until the application is next started.
+    pub fn restart_in_h264(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.tab(id) else {
+            return;
+        };
+        let origin = session.origin.clone();
+        if origin.is_empty() || self.dialing.is_some() {
+            let why = "This computer could not decode the host's H.265 video. \
+                       Connect again to use H.264.";
+            self.close_tab(id, Some(why.into()), window, cx);
+            return;
+        }
+        let known = self
+            .config
+            .recent
+            .iter()
+            .find(|recent| recent.address == origin);
+        let token = known.and_then(|recent| recent.token.clone());
+        self.close_tab(id, None, window, cx);
+        // A new attempt starts from the pages, not from another tab.
+        self.show_pages(window, cx);
+        let notice = "H.265 could not be decoded here, so connecting again with H.264";
+        self.tell(Status::Warning, notice, cx);
+        self.connect_to(origin, token, window, cx);
+    }
+
     pub fn close_tab(
         &mut self,
         id: u64,

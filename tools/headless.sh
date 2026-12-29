@@ -12,6 +12,9 @@
 # The sound cards in /dev/snd and the system bus (Bluetooth) are shared too, so
 # the private PipeWire runs without any hardware monitor. Its only output is a
 # null sink, and it reads none of your configuration or saved volumes.
+#
+# Files that a host or a viewer saves go to Downloads and Desktop folders of
+# the session's own, which are gone when it ends, not to yours.
 set -eu
 
 if [ "${1:-}" != "--inside" ]; then
@@ -40,6 +43,7 @@ CONF
         -u PIPEWIRE_RUNTIME_DIR -u PIPEWIRE_CONFIG_DIR -u PIPEWIRE_CONFIG_PREFIX \
         -u PIPEWIRE_CONFIG_NAME -u WIREPLUMBER_CONFIG_DIR -u WIREPLUMBER_DATA_DIR \
         XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state" \
+        XDG_DOWNLOAD_DIR="$runtime/Downloads" XDG_DESKTOP_DIR="$runtime/Desktop" \
         DBUS_SYSTEM_BUS_ADDRESS="unix:path=$runtime/no-system-bus" \
         XDG_RUNTIME_DIR="$runtime" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
         WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \

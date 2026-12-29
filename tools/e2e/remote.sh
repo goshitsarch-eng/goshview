@@ -64,5 +64,15 @@ while [ ! -e "$out/done" ] && [ "$i" -lt 600 ]; do
         wl-copy 'from the host: Zy9 !@#'
         rm "$out/fill-clipboard"
     fi
+    # Two files copied as a file manager copies them: by their addresses.
+    if [ -e "$out/copy-files" ]; then
+        mkdir -p "$out/on host"
+        printf 'the first of two' >"$out/on host/from the host.txt"
+        head -c 2000000 /dev/zero | tr '\0' 'k' >"$out/on host/large.bin"
+        address=$(printf '%s' "$out/on host" | sed 's/ /%20/g')
+        printf 'file://%s/from%%20the%%20host.txt\r\nfile://%s/large.bin\r\n' \
+            "$address" "$address" | wl-copy --type text/uri-list
+        rm "$out/copy-files"
+    fi
     sleep 0.2
 done

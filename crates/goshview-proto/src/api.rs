@@ -38,6 +38,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::input::ClipboardFile;
+
 /// What a host answers in [`Device::service`].
 pub const SERVICE_NAME: &str = "tailremote";
 /// The loopback port of a host.
@@ -655,6 +657,11 @@ pub struct Peer {
 pub struct ClipboardText {
     #[serde(default)]
     pub text: String,
+    /// The files on the clipboard, each to fetch from `/api/files/download`
+    /// with its token. Only goshview hosts say: the original ones announce
+    /// files in the session instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ClipboardFile>,
 }
 
 /// Writes the host's clipboard: `html` (with `text` for programs that want
@@ -704,6 +711,9 @@ pub struct ClipboardResponse {
     pub dropped: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_to_downloads: Option<bool>,
+    /// The macOS host is still at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -719,7 +729,7 @@ pub struct DropTargetRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DropTarget {
-    /// `downloads`, `folder` or `app`.
+    /// `downloads`, `folder` or `app`, and from Windows and macOS `desktop`.
     pub kind: String,
     pub label: String,
     pub paste_shortcut: String,
