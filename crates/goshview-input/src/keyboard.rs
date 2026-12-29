@@ -7,7 +7,9 @@
 use goshview_media::Modifiers;
 use xkbcommon::xkb;
 
-use crate::keycodes::{self, from_dom_code, is_modifier};
+use goshview_proto::keys::evdev_from_code;
+
+use crate::keycodes::{self, is_modifier};
 
 /// The keymap until the seat's own is known: US, evdev key codes.
 const US_KEYMAP: &str = include_str!("us.xkb");
@@ -257,7 +259,7 @@ impl Keyboard {
     /// Presses or releases a key. `hints` are the modifiers the viewer says are
     /// held, which apply even if it never sent their keys.
     pub fn key(&mut self, code: &str, down: bool, hints: Modifiers, device: &mut dyn Device) {
-        let Some(key) = from_dom_code(code) else {
+        let Some(key) = evdev_from_code(code) else {
             return;
         };
         self.flush(device);
