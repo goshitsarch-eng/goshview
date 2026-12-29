@@ -175,5 +175,21 @@ Building the host needs the PipeWire headers and libclang, and running it needs
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified
-until it is built and tried on those systems. The viewer cannot even be
-type-checked for them: GPUI's own build steps need each platform's tools.
+until it is built and tried on those systems. Both programs type-check for
+`x86_64-pc-windows-gnu` (with Fedora's `mingw64-gcc`) and link. The window so
+linked cannot draw: off Windows, GPUI puts placeholders where its shaders go,
+and refuses a release build, so Windows builds have to be made on Windows.
+
+macOS 27 on Apple silicon has built and tested the viewer: VideoToolbox gives
+the very pictures OpenH264 gives (`goshview-codec/tests/fixture.rs`), and the
+app opens, and quits saving its place. It has not been tried against a host
+from there. `cargo test --workspace` does not pass on a Mac: tests that compare
+declarations with C headers, or that need openh264 or x264, fail without them,
+and the server's tests use loopback addresses such as `127.0.0.2`, which macOS
+does not have. One viewer test is skipped there, because GPUI's test platform
+crashes on quit.
+
+On both systems the window has no sound yet and reads keys as those of a US
+keyboard. On Windows it also needs openh264 beside it to show a picture. The
+host there does nothing yet: capture, encoding, input, sound, clipboard and the
+service are all to be written.

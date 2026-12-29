@@ -28,6 +28,8 @@ goshview-rtc = { workspace = true }
 goshui = { git = "https://github.com/goshitsarch-eng/GoshUI-GPUI", tag = "v1.0.0" }
 gpui-kit = "=1.1.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The system's keyring, for the passwords the window types on other computers.
+keyring = "4"
 # Reads packets from the network: keep it behind `sound.rs`, so that libopus can
 # take its place.
 opus-pure = "=0.2.7"

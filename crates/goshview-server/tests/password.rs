@@ -50,6 +50,13 @@ fn status(host: &Host, cookie: &str) -> u16 {
         .status
 }
 
+/// [`status`] while the password is changing: the host disconnects everyone
+/// then, so a request under way may get no reply.
+fn status_now(host: &Host, cookie: &str) -> Option<u16> {
+    let request = host.tailnet("GET", "/api/status").header("Cookie", cookie);
+    request.try_send().map(|reply| reply.status)
+}
+
 #[test]
 fn tailnet_viewers_give_the_password() {
     let host = protected(setup());
@@ -156,7 +163,9 @@ fn takes_up_a_password_set_while_running() {
     host.view();
 
     settings.set_password(PASSWORD).unwrap();
-    eventually("the password to be asked for", || status(&host, "") == 401);
+    eventually("the password to be asked for", || {
+        status_now(&host, "") == Some(401)
+    });
     // Whoever was watching had not given it.
     let session = host.backend.session(0);
     eventually("the session to be closed", || {
@@ -166,7 +175,9 @@ fn takes_up_a_password_set_while_running() {
     let cookie = sign_in(&host);
     assert_eq!(status(&host, &cookie), 200);
     settings.set_password("battery staple").unwrap();
-    eventually("the old cookie to lapse", || status(&host, &cookie) == 401);
+    eventually("the old cookie to lapse", || {
+        status_now(&host, &cookie) == Some(401)
+    });
     give(host.tailnet("POST", "/api/password"), PASSWORD).assert(401, WRONG);
 
     // A file that cannot be read is not taken for no password.
@@ -175,7 +186,9 @@ fn takes_up_a_password_set_while_running() {
     assert_eq!(status(&host, ""), 401);
 
     settings.clear_password().unwrap();
-    eventually("the password to be dropped", || status(&host, "") == 200);
+    eventually("the password to be dropped", || {
+        status_now(&host, "") == Some(200)
+    });
     settings.clear_password().unwrap();
 }
 

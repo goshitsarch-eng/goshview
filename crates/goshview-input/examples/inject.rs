@@ -5,14 +5,21 @@
 //! Commands: `move X Y` (fractions of the output), `click`, `key CODE`,
 //! `down CODE`, `up CODE`, `sleep MILLISECONDS`.
 
-use std::error::Error;
-use std::thread;
-use std::time::Duration;
-
+#[cfg(target_os = "linux")]
 use goshview_input::{Dispatcher, WaylandInput};
+#[cfg(target_os = "linux")]
 use goshview_proto::input::{ModifierBits, Position, ViewerMessage};
 
-fn main() -> Result<(), Box<dyn Error>> {
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("inject drives a Wayland compositor, which only Linux has");
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use std::thread;
+    use std::time::Duration;
+
     if std::env::var_os("GOSHVIEW_HEADLESS").is_none() {
         return Err("run under tools/headless.sh: this would drive your desktop".into());
     }

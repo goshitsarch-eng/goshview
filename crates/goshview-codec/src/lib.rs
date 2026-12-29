@@ -44,7 +44,14 @@ pub mod convert;
 pub mod decode;
 mod error;
 mod ffi;
+// Parsed for the VA-API decoder, which is Linux's.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod h264;
+#[cfg_attr(target_os = "macos", path = "hardware_vt.rs")]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos")),
+    path = "hardware_none.rs"
+)]
 mod hardware;
 mod software;
 

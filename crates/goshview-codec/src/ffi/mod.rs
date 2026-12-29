@@ -5,7 +5,10 @@
 
 pub(crate) mod openh264;
 pub(crate) mod openh264_decode;
+#[cfg(target_os = "linux")]
 pub(crate) mod va;
+#[cfg(target_os = "macos")]
+pub(crate) mod vt;
 pub(crate) mod x264;
 
 use libloading::Library;

@@ -19,12 +19,13 @@ local network, set a password and wake sleeping computers.
 Several computers can be open at once, each in a tab.
 
 While viewing, every key goes to the other computer. With Ctrl+Alt+Shift, Q
-disconnects, F switches full screen, T opens another tab and N and P go to the
-next and previous one. Elsewhere, Ctrl+K lists the window's commands and their
-shortcuts.
+disconnects, F switches full screen, T opens another tab, N and P go to the next
+and previous one, and K types the password saved for that computer. Elsewhere,
+Ctrl+K lists the window's commands and their shortcuts.
 
-Video is decoded on the GPU where VA-API can, and on the CPU otherwise. Set
-GOSHVIEW_SOFTWARE_DECODE=1 to keep it on the CPU.";
+Video is decoded on the GPU where VA-API (Linux) or VideoToolbox (macOS) can,
+and on the CPU otherwise. Set GOSHVIEW_SOFTWARE_DECODE=1 to keep it on the
+CPU.";
 
 fn list() {
     match goshview_client::discover::machines() {

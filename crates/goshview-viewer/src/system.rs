@@ -40,6 +40,10 @@ pub trait System: Send + Sync + 'static {
     fn set_direct(&self, request: api::DirectRequest) -> Result<(), String>;
     fn set_password(&self, password: &str) -> Result<(), String>;
     fn clear_password(&self) -> Result<(), String>;
+    /// The password saved to type on the computer at `origin`.
+    fn login(&self, origin: &str) -> Result<Option<String>, String>;
+    fn keep_login(&self, origin: &str, password: &str) -> Result<(), String>;
+    fn forget_login(&self, origin: &str) -> Result<(), String>;
     /// Wakes a sleeping computer, and says which way the packet went.
     fn wake(&self, id: &str) -> Result<String, String>;
     fn dial(&self, request: Dial) -> Result<Box<Connected>, Failure>;
@@ -56,6 +60,24 @@ fn settings() -> Settings {
 
 fn local() -> Local {
     Local::new(settings())
+}
+
+/// Where the keyring keeps the password for the computer at `origin`: the
+/// Secret Service on Linux, the Keychain on macOS, the Credential Manager on
+/// Windows.
+fn keyring_entry(origin: &str) -> Result<keyring::v1::Entry, String> {
+    keyring::v1::Entry::new("goshview", origin).map_err(keyring_error)
+}
+
+/// A refusal of the keyring, in words for its owner.
+fn keyring_error(error: keyring::v1::Error) -> String {
+    match error {
+        // The library looks once, when first asked.
+        keyring::v1::Error::NoDefaultStore => {
+            "no keyring is running. Start one, then reopen goshview.".into()
+        }
+        error => error.to_string(),
+    }
 }
 
 impl System for Real {
@@ -134,6 +156,27 @@ impl System for Real {
         settings()
             .clear_password()
             .map_err(|error| error.to_string())
+    }
+
+    fn login(&self, origin: &str) -> Result<Option<String>, String> {
+        match keyring_entry(origin)?.get_password() {
+            Ok(password) => Ok(Some(password)),
+            Err(keyring::v1::Error::NoEntry) => Ok(None),
+            Err(error) => Err(keyring_error(error)),
+        }
+    }
+
+    fn keep_login(&self, origin: &str, password: &str) -> Result<(), String> {
+        keyring_entry(origin)?
+            .set_password(password)
+            .map_err(keyring_error)
+    }
+
+    fn forget_login(&self, origin: &str) -> Result<(), String> {
+        match keyring_entry(origin)?.delete_credential() {
+            Ok(()) | Err(keyring::v1::Error::NoEntry) => Ok(()),
+            Err(error) => Err(keyring_error(error)),
+        }
     }
 
     fn wake(&self, id: &str) -> Result<String, String> {

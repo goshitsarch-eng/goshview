@@ -152,6 +152,18 @@ impl System for Demo {
         Ok(())
     }
 
+    fn login(&self, _origin: &str) -> Result<Option<String>, String> {
+        Ok(Some("Demonstration-1".into()))
+    }
+
+    fn keep_login(&self, _origin: &str, _password: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn forget_login(&self, _origin: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     fn wake(&self, _: &str) -> Result<String, String> {
         Ok("workshop".into())
     }

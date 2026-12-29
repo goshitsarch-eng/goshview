@@ -116,6 +116,8 @@ pub struct Goshview {
     pub address: Entity<InputState>,
     pub token: Entity<InputState>,
     pub password: Entity<InputState>,
+    /// A password being saved to type on another computer.
+    pub login_field: Entity<InputState>,
     /// The host that asked for a password. What is typed for it goes to no
     /// other.
     pub asking: Option<String>,
@@ -176,6 +178,7 @@ impl Goshview {
         let address = input("host.tailnet.ts.net or 192.168.1.5", window, cx);
         let token = input("Direct network only", window, cx);
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let login_field = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut prefilled = None;
         if let Some(recent) = config.recent.first() {
             let host = recent.address.clone();
@@ -270,6 +273,7 @@ impl Goshview {
             address,
             token,
             password,
+            login_field,
             asking: None,
             problem: None,
             prefilled,
@@ -647,7 +651,7 @@ impl Goshview {
             .update(cx, |state, cx| state.set_value("", window, cx));
     }
 
-    fn save_config(&self) {
+    pub(crate) fn save_config(&self) {
         if let Some(path) = &self.config_path
             && let Err(error) = self.config.save(path)
         {
@@ -757,7 +761,12 @@ impl Goshview {
         self.tell(Status::Success, title, cx);
     }
 
-    fn tell(&mut self, status: Status, title: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(crate) fn tell(
+        &mut self,
+        status: Status,
+        title: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         let notice = Notice::new(status, title);
         self.notices.update(cx, |notices, cx| {
             notices.push(notice, cx);

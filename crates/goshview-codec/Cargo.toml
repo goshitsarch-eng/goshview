@@ -12,3 +12,10 @@ publish.workspace = true
 goshview-media = { path = "../goshview-media" }
 libloading = "0.9"
 yuv = "0.8.23"
+
+# VideoToolbox, the decoder macOS has.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-video-toolbox = "0.3"

@@ -49,6 +49,7 @@ struct Fake {
     refusals: Mutex<VecDeque<Failure>>,
     dialed: Mutex<Vec<Asked>>,
     done: Mutex<Vec<String>>,
+    keyring: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl Fake {
@@ -67,6 +68,23 @@ impl Fake {
 }
 
 impl System for Fake {
+    fn login(&self, origin: &str) -> Result<Option<String>, String> {
+        Ok(self.keyring.lock().unwrap().get(origin).cloned())
+    }
+
+    fn keep_login(&self, origin: &str, password: &str) -> Result<(), String> {
+        self.keyring
+            .lock()
+            .unwrap()
+            .insert(origin.into(), password.into());
+        Ok(())
+    }
+
+    fn forget_login(&self, origin: &str) -> Result<(), String> {
+        self.keyring.lock().unwrap().remove(origin);
+        Ok(())
+    }
+
     fn machines(&self) -> Result<Machines, Unavailable> {
         self.machines
             .lock()
@@ -307,6 +325,8 @@ fn shortcuts_and_the_navigation_move_between_pages(cx: &mut TestAppContext) {
     assert_eq!(page(cx, &view), Page::Settings);
 }
 
+// gpui 0.3.0's test platform segfaults quitting any app with a window there.
+#[cfg_attr(target_os = "macos", ignore = "quitting crashes the test platform")]
 #[goshui::kit::test]
 fn a_theme_chosen_is_applied_at_once_and_returns(cx: &mut TestAppContext) {
     let folder = Folder::new("theme");
@@ -643,8 +663,9 @@ fn a_narrow_header_keeps_its_other_controls_in_a_menu(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.update(|window, _| window.try_find_by_label("Full screen").is_none()));
     click(cx, "More actions");
-    // Past the two displays to "Send clipboard", with nothing to send.
-    for _ in 0..3 {
+    // Past the two displays and the password to "Send clipboard", with nothing
+    // to send.
+    for _ in 0..4 {
         press(cx, "down");
     }
     press(cx, "enter");
@@ -988,4 +1009,155 @@ fn going_without_a_token_is_a_switch_that_says_what_it_does(cx: &mut TestAppCont
         assert_eq!(said(cx, "No token is asked"), password);
         assert!(cx.update(|window, _| window.try_find_by_label("New token").is_none()));
     }
+}
+
+const STUDY: &str = "http://192.0.2.9:7444";
+
+/// The keys sent to the host in the tab at `tab`, as `+KeyA` and `-KeyA`.
+fn keys_sent(cx: &mut VisualTestContext, view: &Entity<Goshview>, tab: usize) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        view.tabs[tab]
+            .sent
+            .borrow()
+            .iter()
+            .filter_map(|message| match message {
+                ViewerMessage::Key { down, code, .. } => {
+                    Some(format!("{}{code}", if *down { '+' } else { '-' }))
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// A session with a password already saved for its computer.
+fn with_login<'a>(
+    cx: &'a mut TestAppContext,
+    fake: &Arc<Fake>,
+    folder: &Folder,
+    password: &str,
+) -> (Entity<Goshview>, &'a mut VisualTestContext) {
+    let mut config = Config::load(Some(&folder.config()));
+    config.logins.insert(STUDY.into());
+    config.save(&folder.config()).unwrap();
+    fake.keep_login(STUDY, password).unwrap();
+    open(cx, fake, folder, Some(STUDY))
+}
+
+#[goshui::kit::test]
+fn a_password_is_saved_in_the_keyring_and_typed_as_keys(cx: &mut TestAppContext) {
+    let folder = Folder::new("login");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some(STUDY));
+
+    click(cx, "Save password");
+    assert!(dialog_is_open(cx));
+    type_in(cx, "aB!");
+    press(cx, "enter");
+    assert!(!dialog_is_open(cx));
+    assert_eq!(fake.login(STUDY).unwrap().as_deref(), Some("aB!"));
+    // The file says there is one, not what it is.
+    let file = std::fs::read_to_string(folder.config()).unwrap();
+    assert!(file.contains("logins") && !file.contains("aB!"), "{file}");
+    // Nothing typed into the dialog went to the host.
+    assert_eq!(keys_sent(cx, &view, 0), [""; 0]);
+
+    click(cx, "Type password");
+    assert_eq!(
+        keys_sent(cx, &view, 0),
+        [
+            "+KeyA",
+            "-KeyA",
+            "+ShiftLeft",
+            "+KeyB",
+            "-KeyB",
+            "-ShiftLeft",
+            "+ShiftLeft",
+            "+Digit1",
+            "-Digit1",
+            "-ShiftLeft",
+        ]
+    );
+}
+
+#[goshui::kit::test]
+fn the_keyboard_waits_while_a_password_is_typed(cx: &mut TestAppContext) {
+    let folder = Folder::new("login-busy");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = with_login(cx, &fake, &folder, "abc");
+
+    // The chord types it, and a key struck meanwhile stays out of it.
+    cx.simulate_keystrokes("ctrl-alt-shift-k");
+    cx.simulate_keystrokes("x");
+    settle(cx);
+    assert_eq!(
+        keys_sent(cx, &view, 0),
+        ["+KeyA", "-KeyA", "+KeyB", "-KeyB", "+KeyC", "-KeyC"]
+    );
+}
+
+#[goshui::kit::test]
+fn a_password_is_not_typed_into_another_computer(cx: &mut TestAppContext) {
+    let folder = Folder::new("login-tab");
+    let fake = Arc::new(Fake::default());
+    let one = "http://one.example:7444";
+    let mut config = Config::load(Some(&folder.config()));
+    config.logins.insert(one.into());
+    config.save(&folder.config()).unwrap();
+    fake.keep_login(one, "Abcdefgh").unwrap();
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+    let tabs = view.read_with(cx, |view, _| {
+        view.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
+    });
+    let show = |cx: &mut VisualTestContext, tab: usize| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.show_tab(tabs[tab], window, cx));
+        });
+    };
+    show(cx, 0);
+    settle(cx);
+
+    // Away with the first key down: the rest goes nowhere.
+    cx.update(|window, cx| view.update(cx, |view, cx| view.type_login(window, cx)));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(12));
+        cx.run_until_parked();
+    }
+    show(cx, 1);
+    settle(cx);
+    assert_eq!(keys_sent(cx, &view, 1), [""; 0]);
+    let first = keys_sent(cx, &view, 0);
+    let down = first.iter().filter(|key| key.starts_with('+')).count();
+    // Some of it was typed, not all, and what had gone down was let go.
+    assert!(!first.is_empty() && first.len() < 18, "{first:?}");
+    assert_eq!(down * 2, first.len(), "{first:?}");
+}
+
+#[goshui::kit::test]
+fn a_saved_password_can_be_forgotten(cx: &mut TestAppContext) {
+    let folder = Folder::new("login-forget");
+    let fake = Arc::new(Fake::default());
+    let (_, cx) = with_login(cx, &fake, &folder, "abc");
+    cx.simulate_accessibility_activation();
+    settle(cx);
+
+    // The first entry of the menu changes it.
+    click(cx, "Saved password");
+    press(cx, "down");
+    press(cx, "enter");
+    assert!(dialog_is_open(cx));
+    type_in(cx, "xyz");
+    press(cx, "enter");
+    assert_eq!(fake.login(STUDY).unwrap().as_deref(), Some("xyz"));
+
+    // The second forgets it.
+    click(cx, "Saved password");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(fake.login(STUDY).unwrap(), None);
+    assert!(Config::load(Some(&folder.config())).logins.is_empty());
+    click(cx, "Save password");
+    assert!(dialog_is_open(cx));
 }

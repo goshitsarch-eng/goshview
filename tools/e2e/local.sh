@@ -6,7 +6,8 @@ out=$1
 
 viewer=""
 keyboard=""
-trap 'kill $viewer $keyboard 2>/dev/null || true' EXIT INT TERM
+keyring=""
+trap 'kill $viewer $keyboard $keyring 2>/dev/null || true' EXIT INT TERM
 
 # Waits up to $1 fifths of a second for the rest to succeed.
 until_true() {
@@ -55,7 +56,7 @@ silent() {
 }
 # The header's sound switch.
 sound_switch() {
-    target/debug/examples/inject move 0.6 0.028 sleep 200 click
+    target/debug/examples/inject move 0.484 0.028 sleep 200 click
 }
 
 until_true 50 grep -qs 'is running' "$out/host.log" || fail "the host did not start"
@@ -220,4 +221,48 @@ until_true 25 shows_repainted || fail "closing a tab did not show its neighbour"
 own KeyQ
 until_true 25 shows_chooser || fail "closing the last tab did not show the pages"
 
-echo "e2e: picture, sound, click, keys, reconnection, the chords and two tabs all work"
+# A password saved in the window and typed at the host by it. The keyring is
+# this session's own, thrown away with it: never the person's. (oo7-daemon does
+# not start for a user mapped to root, as `unshare -r` maps one.)
+if [ ! -x /usr/libexec/oo7-daemon ]; then
+    echo "e2e: no oo7-daemon, so saved passwords were not tried" >&2
+else
+    home=$XDG_RUNTIME_DIR/home
+    mkdir -p "$home/data"
+    printf 'e2e' | env HOME="$home" XDG_DATA_HOME="$home/data" \
+        /usr/libexec/oo7-daemon --login >"$out/keyring.log" 2>&1 &
+    keyring=$!
+    sleep 1
+    # The address used last is the second host's.
+    target/debug/examples/inject key Enter
+    until_true 100 shows_second || fail "could not connect a fourth time"
+    sleep 0.5
+    # "Save password", and in its dialog "xY7 !~z".
+    target/debug/examples/inject move 0.57 0.028 sleep 200 click sleep 800 \
+        key KeyX down ShiftLeft key KeyY up ShiftLeft key Digit7 key Space \
+        down ShiftLeft key Digit1 key Backquote up ShiftLeft key KeyZ sleep 300 \
+        key Enter sleep 1500
+    ! got "$out/second" x || fail "what was typed into the dialog reached the host"
+    [ -n "$(find "$home/data" -name '*.keyring')" ] || fail "nothing was saved in the keyring"
+    grep -q logins "$XDG_CONFIG_HOME/goshview/viewer.json" ||
+        fail "the window does not remember that there is a password"
+    ! grep -q 'xY7' "$XDG_CONFIG_HOME/goshview/viewer.json" ||
+        fail "the password is in the config file"
+    from=$(($(wc -l <"$out/second/wev.log") + 1))
+    own KeyK
+    # What the keys pressed on the host since then spell there.
+    spelled() {
+        tail -n "+$from" "$out/second/wev.log" | awk '
+            /wl_keyboard.*key: / { pressed = /[(]pressed[)]/; next }
+            pressed && /utf8:/ {
+                sub(/.*utf8: \047/, ""); sub(/\047$/, ""); printf "%s", $0; pressed = 0
+            }'
+    }
+    typed_the_password() {
+        [ "$(spelled)" = 'xY7 !~z' ]
+    }
+    until_true 25 typed_the_password || fail "the host got '$(spelled)' for the saved password"
+    grim "$out/password.png"
+fi
+
+echo "e2e: picture, sound, click, keys, reconnection, the chords, two tabs and a saved password all work"

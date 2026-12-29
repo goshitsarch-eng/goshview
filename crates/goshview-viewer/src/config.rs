@@ -1,7 +1,7 @@
 //! What the viewer remembers between runs: the hosts it has used and a name for
 //! itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -29,6 +29,10 @@ pub struct Config {
     /// the recent hosts, which are forgotten when there are many.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub passwords: BTreeMap<String, String>,
+    /// Addresses with a password saved to type there. The passwords themselves
+    /// are in the system's keyring, not in this file.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub logins: BTreeSet<String>,
     /// The host's sound is not wanted.
     pub muted: bool,
 }

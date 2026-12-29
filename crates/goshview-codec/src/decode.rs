@@ -1,5 +1,5 @@
-//! H.264 decoding for the viewer: on the GPU through VA-API where that works,
-//! and otherwise with OpenH264.
+//! H.264 decoding for the viewer: on the GPU where that works, through VA-API
+//! on Linux and VideoToolbox on macOS, and otherwise with OpenH264.
 
 use std::error::Error;
 use std::fmt;
@@ -185,7 +185,7 @@ impl<'a> From<Planes<'a>> for Picture<'a> {
 
 /// An H.264 decoder for one stream.
 ///
-/// It decodes on the GPU where VA-API offers to. A stream the GPU turns out not
+/// It decodes on the GPU where the system offers to. A stream the GPU turns out not
 /// to manage is handed to OpenH264 for good.
 ///
 /// Pictures of Constrained Baseline streams come out as their access units go

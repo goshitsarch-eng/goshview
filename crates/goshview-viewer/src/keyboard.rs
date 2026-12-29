@@ -181,6 +181,47 @@ impl Keyboard {
     }
 }
 
+/// One thing to do while typing text on a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stroke {
+    Key {
+        code: &'static str,
+        down: bool,
+    },
+    /// A character the US layout has no key for.
+    Text(char),
+}
+
+/// The key presses that type `text` on a host with a US layout, as somebody at
+/// its keyboard would. A real Shift goes down for what needs one: virtual
+/// machines and login screens look for the key, not for a flag on the letter.
+pub fn strokes(text: &str) -> Vec<Stroke> {
+    let mut strokes = Vec::new();
+    for character in text.chars() {
+        let key = match character {
+            ' ' => Some("Space"),
+            _ if character.is_ascii_graphic() => {
+                code_for_key_name(character.encode_utf8(&mut [0; 4]))
+            }
+            _ => None,
+        };
+        let Some(code) = key else {
+            strokes.push(Stroke::Text(character));
+            continue;
+        };
+        let shift = character.is_ascii_uppercase() || "~!@#$%^&*()_+{}|:\"<>?".contains(character);
+        let press = |code, down| Stroke::Key { code, down };
+        if shift {
+            strokes.push(press("ShiftLeft", true));
+        }
+        strokes.extend([press(code, true), press(code, false)]);
+        if shift {
+            strokes.push(press("ShiftLeft", false));
+        }
+    }
+    strokes
+}
+
 /// The US-layout key that types `name`, a GPUI key name.
 pub fn code_for_key_name(name: &str) -> Option<&'static str> {
     const LETTERS: [&str; 26] = [
@@ -248,6 +289,44 @@ pub fn code_for_key_name(name: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
     use goshview_proto::keys::evdev_from_code;
+
+    #[test]
+    fn typing_holds_shift_for_what_needs_it() {
+        let press = |code, down| Stroke::Key { code, down };
+        let tap = |code| [press(code, true), press(code, false)];
+        let shifted = |code| {
+            let [down, up] = tap(code);
+            [
+                press("ShiftLeft", true),
+                down,
+                up,
+                press("ShiftLeft", false),
+            ]
+        };
+        assert_eq!(
+            strokes("aB1! é"),
+            [
+                &tap("KeyA")[..],
+                &shifted("KeyB"),
+                &tap("Digit1"),
+                &shifted("Digit1"),
+                &tap("Space"),
+                &[Stroke::Text('é')],
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn every_printable_ascii_character_has_a_key() {
+        let all: String = (' '..='~').collect();
+        for stroke in strokes(&all) {
+            let Stroke::Key { code, .. } = stroke else {
+                panic!("{stroke:?} has no key");
+            };
+            assert!(evdev_from_code(code).is_some(), "{code}");
+        }
+    }
 
     #[test]
     fn key_names_map_to_keys_the_host_knows() {

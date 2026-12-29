@@ -9,6 +9,7 @@ pub mod config;
 pub mod connect;
 mod input;
 mod keyboard;
+mod login;
 pub mod preferences;
 mod row;
 mod session;

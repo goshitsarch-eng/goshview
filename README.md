@@ -45,7 +45,8 @@ those are not written yet.
 
 The viewer lists the machines on your tailnet that are sharing their screen and
 connects on a click. It carries picture, sound, mouse, keyboard and clipboard
-text, and switches between displays. It shows how long each machine takes to
+text, switches between displays, and can [keep a computer's
+password](#saved-passwords) and type it there for you. It shows how long each machine takes to
 answer, and can wake sleeping ones.
 
 The same window shares this computer, as TailRemote's does: start and stop the
@@ -78,6 +79,7 @@ these. While a menu of the window is open, the keys work the menu.
 | Ctrl+Alt+Shift+F | Switch full screen |
 | Ctrl+Alt+Shift+T | A new tab: pick another computer |
 | Ctrl+Alt+Shift+N, Ctrl+Alt+Shift+P | Next tab, previous tab |
+| Ctrl+Alt+Shift+K | Type the saved password |
 
 ### Tabs
 
@@ -85,6 +87,25 @@ Several computers can be open at once. The **+** in a session's header goes back
 to the list to pick another, and each open one gets a tab. Keys and the pointer
 go only to the computer on screen. One in a hidden tab is not heard and not
 decoded, and its host is asked for 30 pictures a second instead of 60.
+
+### Saved passwords
+
+**Save password**, in a session's header, keeps a password for that computer: its
+login, or anything it asks you for, a virtual machine's for example. From then
+on **Type password** types it wherever the cursor is over there. Press Enter
+yourself: goshview does not, so a password typed in the wrong place is not sent.
+The arrow beside the button changes or forgets it.
+
+- It is kept in your system's keyring, the Secret Service on Linux, one for each
+  address. goshview's own files only note that there is one.
+- It is typed as the key presses of a US keyboard, Shift included, so it works
+  with TailRemote hosts too. On a computer with another layout, some characters
+  come out differently.
+- Anyone who can use your unlocked desktop can have goshview type it into a
+  window that shows it.
+
+This is not the [host password](#password) that a `goshview-host` asks for before
+letting a viewer in. The viewer remembers that one by itself.
 
 What has been tried so far:
 
@@ -106,8 +127,10 @@ session**, and Hyprland support has only met a stand-in.
 - Host: no file transfer, hardware video encoding, H.265 or HDR. No clipboard on
   GNOME. Rotated displays arrive sideways.
 - Viewer: shortcuts your desktop keeps for itself (Super, Alt+Tab) are not sent
-  on. It has never been compiled for macOS or Windows. Decoding video on the GPU
-  has only been tried on an Apple M5.
+  on. On macOS it has been built and opened, on Apple silicon, but not yet tried
+  against another computer; it decodes video with VideoToolbox and has no sound
+  yet. It has not run on Windows: its code compiles for it, without sound or
+  decoding on the GPU. Linux's GPU decoding has only been tried on an Apple M5.
 - The window has not been tried with a screen reader, and on GNOME only in a
   headless mutter, not in a real desktop session since it was rebuilt.
 - TailRemote's in-app updates and Omarchy theming.
@@ -232,6 +255,9 @@ hand out a built `goshview`** until it has a licence compatible with the AGPL.
 
 On Linux, `sh packaging/linux/install.sh` then installs both programs for your
 user, in `~/.local/bin`, with the menu entry and icon.
+
+On a Mac, with Rust and Xcode installed, `sh packaging/macos/bundle.sh` makes
+`target/release/goshview.app`. The host inside it cannot share a Mac yet.
 
 Running it needs:
 

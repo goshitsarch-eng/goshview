@@ -14,7 +14,7 @@ use goshui::kit::{
     InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     ParentElement as _, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, Styled as _,
-    Subscription, Task, Window, black, canvas, div, point, px, size,
+    Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, size,
 };
 use goshui::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use goshui::own_controls::readable;
@@ -28,7 +28,7 @@ use goshview_rtc::session::ViewerEvent;
 use crate::app::{Goshview, chord};
 use crate::connect::{Connected, Event, Events, hang_up, turn_sound_on};
 use crate::input::{Fit, Held, button_number, cursor_style};
-use crate::keyboard::{KeyEvent, code_for_key_name};
+use crate::keyboard::{KeyEvent, Stroke, code_for_key_name};
 use crate::sound::Sound;
 use crate::video::{Picture, Video, VideoEvent};
 
@@ -212,6 +212,11 @@ pub struct Session {
     sound_wanted: bool,
     /// In a tab that is not the one on screen.
     hidden: bool,
+    /// Typing a saved password. The keyboard waits until it is done.
+    pub(crate) typing: Option<Task<()>>,
+    /// Everything sent to the host, for tests to read.
+    #[cfg(test)]
+    pub(crate) sent: std::cell::RefCell<Vec<ViewerMessage>>,
 }
 
 fn render_image(picture: Picture) -> Option<Arc<RenderImage>> {
@@ -309,6 +314,9 @@ impl Session {
             origin,
             sound_wanted,
             hidden: false,
+            typing: None,
+            #[cfg(test)]
+            sent: Default::default(),
         }
     }
 
@@ -334,6 +342,8 @@ impl Session {
         }
         self.video.set_paused(hidden);
         if hidden {
+            // A password is not typed where nobody is looking.
+            self.stop_typing();
             self.sound.turn_off();
         } else {
             if let Some(call) = &self.call {
@@ -376,14 +386,48 @@ impl Session {
     }
 
     fn send(&self, message: ViewerMessage) {
+        #[cfg(test)]
+        self.sent.borrow_mut().push(message.clone());
         if let Some(call) = &self.call {
             call.send(message);
         }
     }
 
+    /// A key of this computer's keyboard.
     fn key(&mut self, code: &'static str, down: bool) {
-        if let Some(message) = self.held.key(code, down) {
+        // While a password is typed, another key would land in the middle of it.
+        if self.typing.is_none()
+            && let Some(message) = self.held.key(code, down)
+        {
             self.send(message);
+        }
+    }
+
+    pub(crate) fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    pub(crate) fn type_stroke(&mut self, stroke: Stroke) {
+        match stroke {
+            Stroke::Key { code, down } => {
+                if let Some(message) = self.held.key(code, down) {
+                    self.send(message);
+                }
+            }
+            Stroke::Text(character) => self.send(ViewerMessage::Text {
+                text: character.to_string(),
+            }),
+        }
+    }
+
+    pub(crate) fn typed(&mut self) {
+        self.typing = None;
+        self.say("Password typed. Press Enter there.");
+    }
+
+    fn stop_typing(&mut self) {
+        if self.typing.take().is_some() {
+            self.release_keys();
         }
     }
 
@@ -492,6 +536,25 @@ impl Session {
     }
 }
 
+/// The things to do with a saved password besides typing it.
+fn login_items(menu: PopupMenu, view: &WeakEntity<Goshview>) -> PopupMenu {
+    let (change, forget) = (view.clone(), view.clone());
+    menu.item(
+        PopupMenuItem::new("Change password…").on_click(move |_, window, cx| {
+            let _ = change.update(cx, |this, cx| {
+                this.control(window, cx, |this, window, cx| this.ask_login(window, cx))
+            });
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Forget password").on_click(move |_, window, cx| {
+            let _ = forget.update(cx, |this, cx| {
+                this.control(window, cx, |this, _, cx| this.forget_login(cx))
+            });
+        }),
+    )
+}
+
 /// Whether the keyboard is the window's for now, because a menu or a dialog of
 /// its own is open.
 fn keys_are_the_windows(window: &mut Window, cx: &mut Context<Goshview>) -> bool {
@@ -517,7 +580,8 @@ impl Goshview {
                 // stays held on the host.
                 KeyEvent::Key { code, down } if !(down && local) => session.key(code, down),
                 KeyEvent::Key { .. } => {}
-                KeyEvent::Lost => session.release_keys(),
+                KeyEvent::Lost if !session.is_typing() => session.release_keys(),
+                KeyEvent::Lost => {}
             }
         }
     }
@@ -542,7 +606,7 @@ impl Goshview {
             // On the pages, the tabs can be gone back to.
             return self.tab_chord(keystroke, window, cx);
         };
-        if ["q", "f", "t", "n", "p"]
+        if ["q", "f", "t", "n", "p", "k"]
             .iter()
             .any(|key| chord(keystroke, key))
         {
@@ -550,9 +614,12 @@ impl Goshview {
             // what led up to it is let go there.
             drop(self.keyboard.poll());
             if let Some(session) = self.session() {
+                session.stop_typing();
                 session.release_keys();
             }
-            if chord(keystroke, "q") {
+            if chord(keystroke, "k") {
+                self.type_login(window, cx);
+            } else if chord(keystroke, "q") {
                 self.close_tab(shown, None, window, cx);
             } else if chord(keystroke, "f") {
                 window.toggle_fullscreen();
@@ -861,7 +928,9 @@ impl Goshview {
             None => session.status.clone(),
         };
         let sound = session.sound.is_on();
-        let mut header = Header::new(session.name.clone()).title_bar();
+        let (name, origin) = (session.name.clone(), session.origin.clone());
+        let saved = self.config.logins.contains(&origin);
+        let mut header = Header::new(name).title_bar();
         match displays.clone().filter(|_| !room.folded) {
             // Side by side when there are few of them and words fit.
             Some(displays) if room.words && displays.names.len() < 4 => {
@@ -920,6 +989,28 @@ impl Goshview {
             |this, _, _| this.toggle_sound(),
             cx,
         ));
+        let password = if saved {
+            "Type password"
+        } else {
+            "Save password"
+        };
+        if !room.folded {
+            header = header.end(control(
+                "login",
+                password,
+                CarbonIcon::Locked,
+                ButtonKind::Ghost,
+                |this, window, cx| this.type_login(window, cx),
+                cx,
+            ));
+            if saved {
+                let view = cx.weak_entity();
+                header = header.end(
+                    IconButton::new("login-more", CarbonIcon::ChevronDown, "Saved password")
+                        .dropdown_menu(move |menu, _, _| login_items(menu, &view)),
+                );
+            }
+        }
         if room.folded {
             let view = cx.weak_entity();
             let less_used =
@@ -929,6 +1020,19 @@ impl Goshview {
                     .dropdown_menu(move |mut menu, _, _| {
                         if let Some(displays) = &displays {
                             menu = displays.items(menu).separator();
+                        }
+                        let typed = view.clone();
+                        menu = menu.item(PopupMenuItem::new(password).on_click(
+                            move |_, window, cx| {
+                                let _ = typed.update(cx, |this, cx| {
+                                    this.control(window, cx, |this, window, cx| {
+                                        this.type_login(window, cx)
+                                    })
+                                });
+                            },
+                        ));
+                        if saved {
+                            menu = login_items(menu, &view);
                         }
                         for (label, run) in less_used {
                             let view = view.clone();

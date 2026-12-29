@@ -12,12 +12,22 @@ use libloading::Library;
 
 use crate::convert::I420;
 
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(super) const SONAMES: [&str; 4] = [
     "libopenh264.so",
     "libopenh264.so.8",
     "libopenh264.so.7",
     "libopenh264.so.6",
 ];
+/// Homebrew's, which a program is not shown by name alone.
+#[cfg(target_os = "macos")]
+pub(super) const SONAMES: [&str; 3] = [
+    "libopenh264.dylib",
+    "/opt/homebrew/lib/libopenh264.dylib",
+    "/usr/local/lib/libopenh264.dylib",
+];
+#[cfg(windows)]
+pub(super) const SONAMES: [&str; 3] = ["openh264.dll", "libopenh264-8.dll", "libopenh264-7.dll"];
 
 const MAX_SPATIAL_LAYERS: usize = 4;
 const MAX_LAYERS_OF_FRAME: usize = 128;
