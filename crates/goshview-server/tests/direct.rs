@@ -454,6 +454,7 @@ fn direct_mode_is_the_listener_itself() {
     let host = setup.start();
     let token = host.token();
     assert_eq!(token.len(), 6);
+    assert!(host.server().url().starts_with("http://127.0.0.1:"));
     assert!(host.server().url().ends_with(&format!("/t/{token}")));
     assert_eq!(host.direct_port(), host.port());
     host.stranger("GET", "/api/device")

@@ -127,7 +127,7 @@ impl App {
     pub fn url(&self) -> String {
         if self.config.direct_mode {
             let token = lock(&self.direct).token.clone();
-            return share_url(self.port, &token);
+            return share_url(self.config.direct_bind, self.port, &token);
         }
         lock(&self.network).url.clone()
     }
@@ -366,11 +366,16 @@ impl App {
 }
 
 /// The address to type or paste into a viewer for the direct network.
-fn share_url(port: u16, token: &str) -> String {
-    let address = lan_addresses()
-        .first()
-        .copied()
-        .unwrap_or(Ipv4Addr::LOCALHOST);
+fn share_url(bind: Ipv4Addr, port: u16, token: &str) -> String {
+    // A listener bound to one address is reachable at no other.
+    let address = if bind.is_unspecified() {
+        lan_addresses()
+            .first()
+            .copied()
+            .unwrap_or(Ipv4Addr::LOCALHOST)
+    } else {
+        bind
+    };
     format!("http://{address}:{port}/t/{token}")
 }
 

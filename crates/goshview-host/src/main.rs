@@ -13,6 +13,7 @@ Shares this computer's screen with goshview viewers on your tailnet.
   --https-port N   Port that `tailscale serve` offers the host on
   --direct         No Tailscale: listen on the local network, behind a token
   --token T        Use this token for direct access
+  --bind ADDRESS   With --direct, listen only on this IPv4 address
   --no-serve       Do not run `tailscale serve`
   --allow-local    Accept viewers running on this computer
   --headless       Create a virtual display if there is no monitor
@@ -46,6 +47,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
             "--https-port" => options.config.https_port = port(value()?)?,
             "--direct" => options.config.direct_mode = true,
             "--token" => options.config.direct_token = Some(value()?),
+            "--bind" => {
+                let text = value()?;
+                options.config.direct_bind = text
+                    .parse()
+                    .map_err(|_| format!("not an IPv4 address: {text}"))?;
+            }
             "--no-serve" => options.config.no_serve = true,
             "--allow-local" => options.config.allow_local_offer = true,
             "--headless" => options.headless = true,
@@ -58,6 +65,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
             }
             _ => return Err(format!("unknown option: {arg}")),
         }
+    }
+    // Ignoring it would leave someone believing they had limited who can reach
+    // the host.
+    if !options.config.direct_bind.is_unspecified() && !options.config.direct_mode {
+        return Err("--bind needs --direct".into());
     }
     Ok(Command::Run(Box::new(options)))
 }
@@ -171,6 +183,8 @@ mod tests {
             "--direct",
             "--token",
             "AB12CD",
+            "--bind",
+            "127.0.0.1",
             "--no-serve",
             "--allow-local",
             "--headless",
@@ -180,6 +194,7 @@ mod tests {
         assert_eq!((config.port, config.https_port), (8000, 444));
         assert!(config.direct_mode && config.no_serve && config.allow_local_offer);
         assert_eq!(config.direct_token.as_deref(), Some("AB12CD"));
+        assert!(config.direct_bind.is_loopback());
         assert!(options.headless);
     }
 
@@ -190,6 +205,8 @@ mod tests {
             &["--port", "0"],
             &["--port", "70000"],
             &["up"],
+            &["--bind", "127.0.0.1"],
+            &["--direct", "--bind", "example.org"],
         ] {
             assert!(run_with(bad).is_err(), "{bad:?}");
         }
