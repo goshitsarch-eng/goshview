@@ -203,6 +203,8 @@ pub struct Session {
     pub held: Held,
     buttons: u8,
     status: String,
+    /// The video received when the status line was last written, and when.
+    counted: (u64, Instant),
     pub(crate) notice: Option<(String, Instant)>,
     /// The attempt that opened it, which its events are marked with.
     pub id: u64,
@@ -309,6 +311,7 @@ impl Session {
             held: Held::default(),
             buttons: 0,
             status: "Waiting for the picture…".into(),
+            counted: (0, Instant::now()),
             notice: None,
             id,
             origin,
@@ -496,10 +499,14 @@ impl Session {
         let Some(stats) = self.call.as_ref().and_then(Call::stats) else {
             return;
         };
+        let (before, since) = self.counted;
+        self.counted = (self.video.received(), Instant::now());
+        let bits = self.counted.0.saturating_sub(before) as f64 * 8.0;
+        let rate = bits / since.elapsed().as_secs_f64().max(0.001) / 1e6;
         self.status = if self.picture.is_some() {
             let decoder = if self.hardware { "GPU" } else { "CPU" };
             format!(
-                "{}×{}  {:.0} ms  decoding on the {decoder}",
+                "{}×{}  {:.0} ms  {rate:.1} Mbit/s  decoding on the {decoder}",
                 self.size.0, self.size.1, stats.rtt_ms
             )
         } else {

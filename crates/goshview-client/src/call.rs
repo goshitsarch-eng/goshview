@@ -34,7 +34,9 @@ impl Default for CallOptions {
         Self {
             display_id: String::new(),
             fps: 60,
-            max_bitrate_mbps: 20.0,
+            // What a host allows when it is not told, and the web viewer does
+            // not tell it. A link that cannot carry this much gets less.
+            max_bitrate_mbps: 50.0,
             show_cursor: true,
             audio: false,
             max_size: None,

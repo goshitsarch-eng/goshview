@@ -1,6 +1,6 @@
 //! Turns the access units of a session into pictures, on a thread of its own.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -38,6 +38,8 @@ struct Shared {
     broken: AtomicBool,
     /// Nobody is looking: nothing is decoded.
     paused: AtomicBool,
+    /// Bytes of video that have arrived.
+    received: AtomicU64,
 }
 
 /// The decoding thread. It ends when this is dropped.
@@ -66,6 +68,8 @@ impl Video {
 
     /// Queues one access unit. Never blocks.
     pub fn push(&self, unit: AccessUnit) {
+        let bytes = unit.data.len() as u64;
+        self.shared.received.fetch_add(bytes, Ordering::Relaxed);
         if self.shared.paused.load(Ordering::Acquire) {
             return;
         }
@@ -83,6 +87,11 @@ impl Video {
             self.shared.broken.store(true, Ordering::Release);
         }
         self.shared.paused.store(paused, Ordering::Release);
+    }
+
+    /// Bytes of video that have arrived so far.
+    pub fn received(&self) -> u64 {
+        self.shared.received.load(Ordering::Relaxed)
     }
 
     /// The newest picture, if there is one not yet taken.
