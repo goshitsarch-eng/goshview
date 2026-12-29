@@ -288,6 +288,7 @@ pub struct Display {
     pub height: u32,
     pub pixel_width: u32,
     pub pixel_height: u32,
+    #[serde(deserialize_with = "rounded")]
     pub refresh_rate: u32,
     pub primary: bool,
     pub is_virtual: bool,
@@ -338,6 +339,7 @@ impl Display {
 pub struct DisplayMode {
     pub width: u32,
     pub height: u32,
+    #[serde(deserialize_with = "rounded")]
     pub refresh_rate: u32,
 }
 
@@ -359,6 +361,12 @@ pub struct VirtualDisplayRequest {
     pub hi_dpi: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_rate: Option<u32>,
+}
+
+/// A rate that may have a fraction, as whole hertz.
+fn rounded<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    // `as` saturates, and takes NaN for zero.
+    f64::deserialize(from).map(|hz| hz.round() as u32)
 }
 
 /// The parts of [`Status`] that only the host's desktop knows.
@@ -465,8 +473,10 @@ pub struct SessionSummary {
     pub network_path: Option<String>,
 }
 
-/// The direct network listener.
+/// The direct network listener. Hosts on macOS and Windows describe it to
+/// viewers too, without the token.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DirectStatus {
     pub enabled: bool,
     pub port: u16,

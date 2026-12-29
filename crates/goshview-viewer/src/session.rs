@@ -319,7 +319,7 @@ impl Root {
             Event::AudioAnswer(answer) => session.take_audio_answer(answer),
             Event::Switched(id) => session.display_id = id,
             Event::Displays(displays) => session.displays = displays,
-            Event::Dialed(_) => {}
+            Event::Dialed(_) | Event::Machines(_) => {}
         }
         if let Some(why) = end {
             self.leave(Some(why), window, cx);

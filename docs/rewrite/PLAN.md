@@ -56,13 +56,23 @@ tree as the reference until the Rust replacement for it is proven.
   tested with xdg-desktop-portal-wlr, input only against a fake portal and EIS
   server: neither has run on a real KDE or GNOME session.
 
-- Stage 4: the viewer (`goshview`) connects, shows the host's picture, plays
+- Stage 4: the viewer (`goshview`) lists the machines on the tailnet that run a
+  host (`goshview --list` prints them), connects on a click, shows the host's picture, plays
   its sound, sends pointer and keys, switches displays and passes clipboard
   text. It refuses a host that shares the very screen it is on.
   `tools/e2e.sh` drives it against `goshview-host`, each in its own headless
   compositor with its own PipeWire.
 
+  Against the original hosts: the same checks passed by hand with the Linux C
+  host in direct network mode. Status replies from Windows and macOS hosts are
+  read correctly, but no session with either, and none over Tailscale, has been
+  confirmed.
+
 Not yet done in the viewer:
+
+- Hosts reachable only by the direct network are not listed (they announce
+  themselves as `_tailremote._tcp`).
+- Waking a sleeping machine, which the original offers.
 
 - Sound off Linux, and keeping it in step with the picture: each plays as it
   arrives.

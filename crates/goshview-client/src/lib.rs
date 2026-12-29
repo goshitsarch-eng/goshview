@@ -4,6 +4,7 @@
 
 mod address;
 mod call;
+pub mod discover;
 mod error;
 mod host;
 

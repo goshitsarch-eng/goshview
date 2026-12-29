@@ -16,14 +16,36 @@ use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*
 
 const HELP: &str = "\
 Usage: goshview [address]
+       goshview --list
 
-See and control another computer. The address is what its host prints, such as
-desk.tailnet.ts.net or http://192.168.1.5:7444/t/TOKEN.";
+See and control another computer. Without an address, pick a machine found on
+your tailnet, or type what its host prints, such as desk.tailnet.ts.net or
+http://192.168.1.5:7444/t/TOKEN. --list prints the machines found.";
+
+fn list() {
+    match goshview_client::discover::machines() {
+        Ok(machines) => {
+            for machine in &machines.found {
+                println!("{}\t{}\t{}", machine.name, machine.os, machine.address);
+            }
+            eprintln!(
+                "{} of {} online computers share their screen",
+                machines.found.len(),
+                machines.asked
+            );
+        }
+        Err(why) => {
+            eprintln!("goshview: {why}");
+            std::process::exit(1);
+        }
+    }
+}
 
 fn main() {
     let start = std::env::args().nth(1);
     match start.as_deref() {
         Some("-h" | "--help") => return println!("{HELP}"),
+        Some("--list") => return list(),
         Some("-V" | "--version") => return println!("goshview {}", env!("CARGO_PKG_VERSION")),
         _ => {}
     }

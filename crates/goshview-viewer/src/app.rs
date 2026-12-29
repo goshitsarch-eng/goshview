@@ -3,9 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedSender};
+use goshview_client::discover::{self, Machine, Machines, Unavailable};
 use goshview_client::{Address, Call, CallOptions, Host};
 use goshview_proto::api;
 use goshview_rtc::session::ViewerEvent;
@@ -16,8 +18,11 @@ use crate::keyboard::Keyboard;
 use crate::session::Session;
 use crate::sound::Sound;
 use crate::text::{FieldEvent, TextField};
-use crate::ui::button;
+use crate::ui::{button, row};
 use crate::video::{Video, VideoEvent};
+
+/// How often the list of machines is refreshed while it is on show.
+const LOOK_EVERY: Duration = Duration::from_secs(30);
 
 /// A session that has been set up.
 pub struct Connected {
@@ -45,6 +50,8 @@ pub enum Event {
     /// The host's answer to an offer that asked for sound.
     AudioAnswer(Result<String, String>),
     Displays(Vec<api::Display>),
+    /// Who on the network shares their screen.
+    Machines(Result<Machines, Unavailable>),
 }
 
 pub struct Failure {
@@ -84,6 +91,9 @@ pub struct Root {
     sender: UnboundedSender<(u64, Event)>,
     /// What was typed for the attempt under way, remembered if it succeeds.
     pending: Option<Recent>,
+    /// The last answer to who is on the network.
+    machines: Option<Result<Machines, Unavailable>>,
+    looking: bool,
     pub keyboard: Keyboard,
     pub focus: FocusHandle,
 }
@@ -231,6 +241,8 @@ impl Root {
             attempt: 0,
             sender,
             pending: None,
+            machines: None,
+            looking: false,
             keyboard: Keyboard::default(),
             focus: cx.focus_handle(),
         };
@@ -238,7 +250,43 @@ impl Root {
             root.address.update(cx, |field, cx| field.set(start, cx));
             root.submit(window, cx);
         }
+        root.look();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK_EVERY).await;
+                let alive = this.update(cx, |this, _| {
+                    if matches!(this.screen, Screen::Choose) {
+                        this.look();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         root
+    }
+
+    /// Finds out who on the network shares their screen.
+    fn look(&mut self) {
+        if std::mem::replace(&mut self.looking, true) {
+            return;
+        }
+        let events = self.events();
+        thread::spawn(move || events.send(Event::Machines(discover::machines())));
+    }
+
+    fn connect_to(&mut self, machine: &Machine, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.screen, Screen::Choose) {
+            return;
+        }
+        let address = machine.address.clone();
+        self.address.update(cx, |field, cx| field.set(address, cx));
+        // Tailscale says who we are, so no token.
+        self.token
+            .update(cx, |field, cx| field.set(String::new(), cx));
+        self.submit(window, cx);
     }
 
     pub fn events(&self) -> Events {
@@ -291,6 +339,13 @@ impl Root {
     }
 
     fn handle(&mut self, attempt: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        // The list of machines belongs to no one attempt.
+        if let Event::Machines(machines) = event {
+            self.looking = false;
+            self.machines = Some(machines);
+            cx.notify();
+            return;
+        }
         if attempt != self.attempt {
             if let Event::Dialed(Ok(stale)) = event {
                 hang_up(stale.call);
@@ -349,9 +404,77 @@ impl Root {
             session.close(window);
         }
         self.message = why;
+        self.look();
         let focus = self.address.focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// The machines found, one to a row, each connecting when clicked.
+    fn machine_list(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let note = |text: String| div().text_color(rgb(0x9ca3af)).child(text);
+        let rows = match &self.machines {
+            None => vec![note("Looking…".into()).into_any_element()],
+            Some(Err(why)) => vec![note(why.to_string()).into_any_element()],
+            Some(Ok(machines)) if machines.found.is_empty() => {
+                let why = match machines.asked {
+                    0 => "No other computer is online.".into(),
+                    1 => "The one other computer online is not sharing its screen.".into(),
+                    n => format!("None of the {n} computers online is sharing its screen."),
+                };
+                vec![note(why).into_any_element()]
+            }
+            Some(Ok(machines)) => machines
+                .found
+                .iter()
+                .enumerate()
+                .map(|(index, machine)| {
+                    let system = match machine.os.as_str() {
+                        "linux" => "Linux",
+                        "windows" => "Windows",
+                        other => other,
+                    };
+                    let detail = if machine.viewing {
+                        format!("{system} · connected")
+                    } else {
+                        system.to_owned()
+                    };
+                    let machine_clicked = machine.clone();
+                    row(("machine", index), machine.name.clone(), detail)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.connect_to(&machine_clicked, window, cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child("Machines on your network")
+                    .child(
+                        button(
+                            "refresh",
+                            if self.looking {
+                                "Looking…"
+                            } else {
+                                "Refresh"
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.look();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .children(rows)
     }
 
     fn chooser(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -359,6 +482,7 @@ impl Root {
             Screen::Dialing(host) => Some(host.clone()),
             _ => None,
         };
+        let machines = self.machine_list(cx);
         let recent = self
             .config
             .recent
@@ -377,43 +501,57 @@ impl Root {
                         this.submit(window, cx);
                     },
                 ))
-            });
+            })
+            .collect::<Vec<_>>();
+        // Above the list, so that it is seen wherever the click was.
+        let progress = dialing.map(|host| {
+            div()
+                .flex()
+                .gap_3()
+                .items_center()
+                .child(format!("Connecting to {host}…"))
+                .child(
+                    button("cancel", "Cancel", false)
+                        .on_click(cx.listener(|this, _, window, cx| this.leave(None, window, cx))),
+                )
+        });
         div()
+            .id("chooser")
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
+            .py_8()
             .child(
                 div()
                     .w(px(420.))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(div().text_2xl().child("goshview"))
-                    .child(self.address.clone())
-                    .child(self.token.clone())
-                    .child(match dialing {
-                        Some(host) => div()
-                            .flex()
-                            .gap_3()
-                            .items_center()
-                            .child(format!("Connecting to {host}…"))
-                            .child(button("cancel", "Cancel", false).on_click(
-                                cx.listener(|this, _, window, cx| this.leave(None, window, cx)),
-                            )),
-                        None => {
-                            div()
-                                .flex()
-                                .child(button("connect", "Connect", true).on_click(
-                                    cx.listener(|this, _, window, cx| this.submit(window, cx)),
-                                ))
-                        }
-                    })
+                    .children(progress)
                     .children(
                         self.message
                             .clone()
                             .map(|message| div().text_color(rgb(0xf08080)).child(message)),
+                    )
+                    .child(machines)
+                    .child(
+                        div()
+                            .pt_3()
+                            .text_color(rgb(0x9ca3af))
+                            .child("Or type an address"),
+                    )
+                    .child(self.address.clone())
+                    .child(self.token.clone())
+                    .child(
+                        div().flex().child(
+                            button("connect", "Connect", true).on_click(
+                                cx.listener(|this, _, window, cx| this.submit(window, cx)),
+                            ),
+                        ),
                     )
                     .children(
                         (!self.config.recent.is_empty())
