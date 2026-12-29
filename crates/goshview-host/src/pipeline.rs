@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use goshview_input::Dispatcher;
 use goshview_media::{
@@ -35,24 +35,37 @@ const MAX_ENCODE_FAILURES: u32 = 30;
 pub trait Injector: InputSink {
     /// Called now and then while no input arrives.
     fn idle(&mut self) {}
-}
-
-#[cfg(target_os = "linux")]
-impl Injector for goshview_input::WaylandInput {
-    fn idle(&mut self) {
-        // Failures also surface on the next event.
-        let _ = self.sync();
-    }
+    /// Positions now refer to another display.
+    fn set_display(&mut self, _display_id: &str) {}
 }
 
 /// Builds something on the thread that will use it.
 pub type Make<T> = Box<dyn FnOnce() -> Result<T, BoxError> + Send>;
 pub type MakeEncoder =
     Box<dyn FnMut(&EncoderConfig) -> Result<Box<dyn VideoEncoder>, BoxError> + Send>;
+pub type MakeCapture =
+    Box<dyn FnMut(&CaptureRequest) -> Result<Box<dyn ScreenCapture>, BoxError> + Send>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureRequest {
+    pub display_id: String,
+    pub fps: u32,
+    pub show_cursor: bool,
+}
+
+/// Changes to a running stream. `None` leaves a setting alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamChange {
+    pub fps: Option<u32>,
+    pub max_bitrate_bps: Option<u32>,
+    pub show_cursor: Option<bool>,
+    /// The largest picture the viewer wants, `(0, 0)` for no bound.
+    pub client_max: Option<(u32, u32)>,
+}
 
 /// Where a session's pictures come from and its input goes.
 pub struct Media {
-    pub capture: Make<Box<dyn ScreenCapture>>,
+    pub capture: MakeCapture,
     pub encoder: MakeEncoder,
     /// `None` for a view-only session.
     pub input: Option<Make<Box<dyn Injector>>>,
@@ -65,6 +78,8 @@ pub struct StreamSettings {
     pub display_id: String,
     pub fps: u32,
     pub max_bitrate_bps: u32,
+    /// Where the bitrate starts until congestion control has measured the path.
+    pub initial_bitrate_bps: u32,
     pub limits: CaptureLimits,
     /// Largest picture the viewer wants; 0 for no bound.
     pub client_max: (u32, u32),
@@ -93,6 +108,10 @@ pub struct VideoStatus {
     pub height: u32,
     pub frames_encoded: u64,
     pub backend: &'static str,
+    /// Time spent in the encoder since the session started.
+    pub encode_time: Duration,
+    /// The bitrate the encoder is set to.
+    pub bitrate_bps: u32,
     /// The latest capture or encode problem.
     pub error: Option<String>,
 }
@@ -124,12 +143,25 @@ impl Shared {
 enum InputCommand {
     Apply(ViewerMessage),
     ReleaseAll,
+    SetDisplay(String),
 }
+
+enum VideoCommand {
+    Change(StreamChange),
+    SwitchDisplay {
+        display_id: String,
+        reply: mpsc::SyncSender<Result<(), String>>,
+    },
+}
+
+/// How long a display switch may take to start capturing.
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct MediaSession {
     driver: Arc<Driver<HostSession>>,
     shared: Arc<Shared>,
     input: Option<mpsc::Sender<InputCommand>>,
+    video: mpsc::Sender<VideoCommand>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -160,6 +192,9 @@ impl MediaSession {
             None => None,
         };
 
+        shared
+            .target_bitrate_bps
+            .store(settings.initial_bitrate_bps, Ordering::Release);
         let codec = match session.codec() {
             VideoCodec::H264 => Codec::H264,
             VideoCodec::H265 => Codec::H265,
@@ -173,12 +208,15 @@ impl MediaSession {
             events.handle(event);
         })?);
 
+        let (commands, inbox) = mpsc::channel();
         let video = Video {
             driver: Arc::clone(&driver),
             shared: Arc::clone(&shared),
             settings,
             codec,
             cursor_shape: None,
+            commands: inbox,
+            input: input.clone(),
         };
         threads.push(thread::Builder::new().name("video".into()).spawn(move || {
             if let Err(error) = video.run(media.capture, media.encoder)
@@ -192,8 +230,32 @@ impl MediaSession {
             driver,
             shared,
             input,
+            video: commands,
             threads,
         })
+    }
+
+    /// Changes the running stream.
+    pub fn change(&self, change: StreamChange) {
+        if let Some(max) = change.max_bitrate_bps {
+            self.driver
+                .send(move |session, now, _| session.set_bitrate_limits(0, max, now));
+        }
+        let _ = self.video.send(VideoCommand::Change(change));
+    }
+
+    /// Shows another display. On failure the session stays on the current one.
+    pub fn switch_display(&self, display_id: &str) -> Result<(), String> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.video
+            .send(VideoCommand::SwitchDisplay {
+                display_id: display_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "Video has stopped".to_owned())?;
+        answer
+            .recv_timeout(SWITCH_TIMEOUT)
+            .unwrap_or_else(|_| Err("Screen capture did not start".into()))
     }
 
     pub fn video_status(&self) -> VideoStatus {
@@ -306,6 +368,10 @@ fn inject(make: Make<Box<dyn Injector>>, inbox: mpsc::Receiver<InputCommand>) {
                 dispatcher.apply(&message, &mut *sink);
             }
             Ok(InputCommand::ReleaseAll) => dispatcher.release_all(&mut *sink),
+            Ok(InputCommand::SetDisplay(id)) => {
+                dispatcher.release_all(&mut *sink);
+                sink.set_display(&id);
+            }
             Err(RecvTimeoutError::Timeout) => sink.idle(),
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -320,6 +386,8 @@ struct Video {
     settings: StreamSettings,
     codec: Codec,
     cursor_shape: Option<u8>,
+    commands: mpsc::Receiver<VideoCommand>,
+    input: Option<mpsc::Sender<InputCommand>>,
 }
 
 struct Encoding {
@@ -336,25 +404,88 @@ struct Picture {
 }
 
 impl Video {
+    fn request(&self) -> CaptureRequest {
+        CaptureRequest {
+            display_id: self.settings.display_id.clone(),
+            fps: self.settings.fps,
+            show_cursor: self.settings.show_cursor,
+        }
+    }
+
+    fn announce_cursor_mode(&mut self) {
+        send_message(
+            &self.driver,
+            &HostMessage::CursorEmbedded {
+                embedded: self.settings.show_cursor,
+            },
+        );
+        self.cursor_shape = None;
+    }
+
+    fn apply(
+        &mut self,
+        command: VideoCommand,
+        capture: &mut Box<dyn ScreenCapture>,
+        make_capture: &mut MakeCapture,
+    ) {
+        match command {
+            VideoCommand::Change(change) => {
+                if let Some(fps) = change.fps {
+                    self.settings.fps = fps;
+                    capture.set_max_fps(fps);
+                }
+                if let Some(max) = change.max_bitrate_bps {
+                    self.settings.max_bitrate_bps = max;
+                }
+                if let Some(show) = change.show_cursor {
+                    self.settings.show_cursor = show;
+                    capture.set_show_cursor(show);
+                    self.announce_cursor_mode();
+                }
+                if let Some(max) = change.client_max {
+                    self.settings.client_max = max;
+                }
+                // A still screen must be encoded again to show the change.
+                self.shared.settle_wanted.store(true, Ordering::Release);
+            }
+            VideoCommand::SwitchDisplay { display_id, reply } => {
+                let request = CaptureRequest {
+                    display_id: display_id.clone(),
+                    ..self.request()
+                };
+                let result = match make_capture(&request) {
+                    Ok(next) => {
+                        *capture = next;
+                        self.settings.display_id = display_id.clone();
+                        if let Some(input) = &self.input {
+                            let _ = input.send(InputCommand::SetDisplay(display_id));
+                        }
+                        self.shared.request_keyframe();
+                        Ok(())
+                    }
+                    Err(error) => Err(format!("Screen capture failed to start: {error}")),
+                };
+                let _ = reply.send(result);
+            }
+        }
+    }
+
     /// Returns when told to stop, or with the reason it cannot go on.
     fn run(
         mut self,
-        make_capture: Make<Box<dyn ScreenCapture>>,
+        mut make_capture: MakeCapture,
         mut make_encoder: MakeEncoder,
     ) -> Result<(), String> {
-        let mut capture =
-            make_capture().map_err(|error| format!("Screen capture failed to start: {error}"))?;
+        let mut capture = make_capture(&self.request())
+            .map_err(|error| format!("Screen capture failed to start: {error}"))?;
         let mut encoding = None;
         let mut failures = 0;
         while !self.shared.stop.load(Ordering::Acquire) {
+            while let Ok(command) = self.commands.try_recv() {
+                self.apply(command, &mut capture, &mut make_capture);
+            }
             if self.shared.channel_opened.swap(false, Ordering::AcqRel) {
-                send_message(
-                    &self.driver,
-                    &HostMessage::CursorEmbedded {
-                        embedded: self.settings.show_cursor,
-                    },
-                );
-                self.cursor_shape = None;
+                self.announce_cursor_mode();
             }
             if self.shared.settle_wanted.swap(false, Ordering::AcqRel) {
                 capture.request_settle();
@@ -453,10 +584,12 @@ impl Video {
             }
         };
         let encoder = &mut current.encoder;
+        let started = Instant::now();
         {
             let mut status = self.shared.status();
             (status.width, status.height) = (width, height);
             status.backend = encoder.backend_name();
+            status.bitrate_bps = wanted.bitrate_bps;
         }
         if !self.shared.connected.load(Ordering::Acquire) {
             return Ok(None);
@@ -471,6 +604,7 @@ impl Video {
                 return Err(error);
             }
         };
+        self.shared.status().encode_time += started.elapsed();
         let Some(EncodedFrame { data, keyframe }) = encoded else {
             return Ok(None);
         };

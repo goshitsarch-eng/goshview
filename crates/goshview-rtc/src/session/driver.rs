@@ -163,7 +163,9 @@ impl<P: Peer> Driver<P> {
             .spawn(move || {
                 let mut wire = SocketWire(&socket);
                 let mut wake = peer.pump(Instant::now(), &mut wire);
-                'running: while !session_stop.load(Ordering::Acquire) {
+                // Only `Input::Stop` ends the loop, so that everything queued
+                // before it is still done.
+                'running: loop {
                     let wait = wake.saturating_duration_since(Instant::now());
                     let mut next = match inputs.recv_timeout(wait) {
                         Ok(input) => Some(input),
@@ -192,6 +194,8 @@ impl<P: Peer> Driver<P> {
                         on_event(event);
                     }
                 }
+                // Send what the last commands queued, then say goodbye.
+                peer.pump(Instant::now(), &mut wire);
                 peer.close(Instant::now(), &mut wire);
                 session_stop.store(true, Ordering::Release);
             })?;
