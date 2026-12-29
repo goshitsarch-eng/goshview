@@ -116,6 +116,36 @@ impl<'a> Picture<'a> {
         }
     }
 
+    /// Whether the picture differs from the one `last` was last filled from,
+    /// which it then replaces. A still screen is often sent over and over, and
+    /// looking costs far less than converting and drawing it again.
+    pub fn differs_from(&self, last: &mut Vec<u8>) -> bool {
+        let chroma_width = self.width.div_ceil(2);
+        let (first, second, stride, length) = match self.chroma {
+            Chroma::Planar { u, v, stride } => (u, Some(v), stride, chroma_width),
+            Chroma::Interleaved { uv, stride } => (uv, None, stride, 2 * chroma_width),
+        };
+        let chroma = move |plane: &'a [u8]| {
+            let rows = plane.chunks(stride).take(self.height.div_ceil(2));
+            rows.map(move |row| &row[..length])
+        };
+        let size = [self.width as u32, self.height as u32].map(u32::to_le_bytes);
+        let all = || {
+            std::iter::once(size.as_flattened())
+                .chain(self.y_rows())
+                .chain(chroma(first))
+                .chain(second.into_iter().flat_map(chroma))
+        };
+        let mut rest = last.as_slice();
+        let same = all().all(|row| rest.strip_prefix(row).map(|after| rest = after).is_some())
+            && rest.is_empty();
+        if !same {
+            last.clear();
+            all().for_each(|row| last.extend_from_slice(row));
+        }
+        !same
+    }
+
     /// Writes the picture to `out` as packed blue, green, red and opaque
     /// alpha, `width * height * 4` bytes.
     pub fn to_bgra(&self, out: &mut Vec<u8>) {
@@ -301,6 +331,36 @@ mod tests {
                 (*seed >> 8) as u8
             })
             .collect()
+    }
+
+    #[test]
+    fn a_picture_differs_only_when_something_seen_does() {
+        // 4 by 2 pixels in rows of 6, padding included, with NV12 chroma.
+        let mut y = [1u8; 12];
+        let mut uv = [2u8; 6];
+        let mut last = Vec::new();
+        let differs = |y: &[u8], uv: &[u8], last: &mut Vec<u8>| {
+            Picture {
+                width: 4,
+                height: 2,
+                y,
+                y_stride: 6,
+                chroma: Chroma::Interleaved { uv, stride: 6 },
+            }
+            .differs_from(last)
+        };
+        assert!(differs(&y, &uv, &mut last));
+        assert!(!differs(&y, &uv, &mut last));
+        // Padding is not seen.
+        (y[4], y[11], uv[5]) = (9, 9, 9);
+        assert!(!differs(&y, &uv, &mut last));
+        // The last pixel and the last chroma sample are.
+        y[9] = 3;
+        assert!(differs(&y, &uv, &mut last));
+        assert!(!differs(&y, &uv, &mut last));
+        uv[3] = 3;
+        assert!(differs(&y, &uv, &mut last));
+        assert!(!differs(&y, &uv, &mut last));
     }
 
     /// Both layouts, odd sizes, padded rows and planes that stop right after

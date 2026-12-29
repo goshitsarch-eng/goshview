@@ -70,6 +70,8 @@ pub struct Dial {
     pub password: Option<String>,
     pub client_id: String,
     pub muted: bool,
+    /// The largest picture wanted.
+    pub largest: Option<(u32, u32)>,
     pub events: Events,
 }
 
@@ -80,6 +82,7 @@ pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
         password,
         client_id,
         muted,
+        largest,
         events,
     } = request;
     let failure = |error: goshview_client::Error| Failure {
@@ -124,6 +127,7 @@ pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
         client_id,
         audio: !muted,
         show_cursor: false,
+        max_size: largest,
         ..CallOptions::default()
     };
     let decoder = video.clone();

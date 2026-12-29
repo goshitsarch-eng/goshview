@@ -101,6 +101,8 @@ fn decode(
     notify: &(dyn Fn(VideoEvent) + Send + Sync),
 ) {
     let mut decoder: Option<Decoder> = None;
+    // The planes of the picture handed on last.
+    let mut shown = Vec::new();
     for unit in units {
         if shared.broken.load(Ordering::Acquire) {
             if !unit.keyframe {
@@ -124,7 +126,8 @@ fn decode(
             },
         };
         let decoded = active.decode(&unit.data).map(|picture| {
-            picture.map(|picture| {
+            let changed = picture.filter(|picture| picture.differs_from(&mut shown));
+            changed.map(|picture| {
                 let mut bgra = Vec::new();
                 picture.to_bgra(&mut bgra);
                 (picture.width() as u32, picture.height() as u32, bgra)

@@ -38,6 +38,7 @@ struct Asked {
     origin: String,
     token: Option<String>,
     password: Option<String>,
+    largest: Option<(u32, u32)>,
 }
 
 #[derive(Default)]
@@ -141,6 +142,7 @@ impl System for Fake {
             origin: request.address.origin(),
             token: request.address.token.clone(),
             password: request.password,
+            largest: request.largest,
         });
         if let Some(refusal) = self.refusals.lock().unwrap().pop_front() {
             return Err(refusal);
@@ -376,6 +378,13 @@ fn a_machine_found_connects_when_pressed(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &fake, &folder, None);
     click(cx, "Connect to den");
     assert_eq!(fake.dialed()[0].origin, "https://den.example.ts.net:7443");
+    // No larger a picture than this screen can show.
+    let screen = cx.update(|window, cx| {
+        let size = window.display(cx).expect("a screen").bounds().size;
+        let pixels = |length| (f32::from(length) * window.scale_factor()) as u32;
+        (pixels(size.width), pixels(size.height))
+    });
+    assert_eq!(fake.dialed()[0].largest, Some(screen));
     view.read_with(cx, |view, _| {
         assert_eq!(view.problem.as_deref(), Some("The host did not answer"));
         assert!(view.tabs.is_empty() && view.dialing.is_none());

@@ -12,8 +12,8 @@ use goshui::desktop::{AboutDialog, Command, Commands, Notice, NotificationCenter
 use goshui::kit::component::input::{InputEvent, InputState};
 use goshui::kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, Keystroke, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Task, Window, actions, div,
+    IntoElement, Keystroke, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _,
+    Subscription, Task, Window, actions, div,
 };
 use goshui::platform::{Autosave, AutosaveEvent, Store, WindowPlace};
 use goshui::shell::{AppShell, ShellState, SideNav, StatusBar, shell_state};
@@ -488,6 +488,7 @@ impl Goshview {
             password,
             client_id: self.config.client_id.clone(),
             muted: self.config.muted,
+            largest: largest_picture(window, cx),
             events: self.events(),
         };
         let dialed = cx.background_spawn(async move { system.dial(request) });
@@ -955,6 +956,34 @@ impl Render for Goshview {
             .child(ToastLayer::new(&self.notices));
         Commands::scope(&self.commands, body, cx)
     }
+}
+
+/// The largest picture worth asking a host for: one that fills the screen the
+/// window is on, as the web viewer asks. A larger one costs both computers
+/// work and time, only to be scaled down here.
+fn largest_picture(window: &Window, cx: &App) -> Option<(u32, u32)> {
+    let scale = window.scale_factor();
+    let screens: Vec<(Size<Pixels>, f32)> = match window.display(cx) {
+        Some(display) => vec![(display.bounds().size, scale)],
+        // Not on a screen yet, so any may be the one. Wayland gives their sizes
+        // divided by a whole number no smaller than the window's scale.
+        None => cx
+            .displays()
+            .iter()
+            .map(|display| (display.bounds().size, scale.ceil()))
+            .collect(),
+    };
+    let even = |length: Pixels, scale: f32| ((f32::from(length) * scale).round() as u32) & !1;
+    let (width, height) = screens
+        .into_iter()
+        .chain([(window.viewport_size(), scale)])
+        .fold((0, 0), |(width, height), (size, scale)| {
+            (
+                width.max(even(size.width, scale)),
+                height.max(even(size.height, scale)),
+            )
+        });
+    (width >= 320 && height >= 320).then_some((width, height))
 }
 
 /// Whether `keystroke` is one of the window's own chords in a session, which
