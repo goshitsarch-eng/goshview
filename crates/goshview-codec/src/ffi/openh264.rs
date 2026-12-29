@@ -296,6 +296,15 @@ pub(crate) fn available() -> bool {
     })
 }
 
+/// Set in a test, this thread's next encoders use what asks most of a decoder:
+/// several reference pictures, some kept for the long term, and several slices.
+#[cfg(test)]
+pub(crate) mod demanding {
+    thread_local!(pub(crate) static ENCODERS: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    });
+}
+
 /// What an encoder is set up with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Params {
@@ -432,6 +441,20 @@ impl Encoder {
         layer.color_primaries = 1;
         layer.transfer_characteristics = 13;
         layer.color_matrix = 1;
+
+        #[cfg(test)]
+        if demanding::ENCODERS.get() {
+            /// `SM_FIXEDSLCNUM_SLICE`.
+            const FIXED_SLICE_COUNT: c_int = 1;
+            layer.slice_argument.slice_mode = FIXED_SLICE_COUNT;
+            layer.slice_argument.slice_num = 4;
+            ext.temporal_layer_num = 3;
+            ext.num_ref_frame = 4;
+            ext.enable_long_term_reference = true;
+            ext.ltr_ref_num = 2;
+            ext.ltr_mark_period = 3;
+            ext.multiple_thread_idc = 1;
+        }
 
         let initialize = self.vtbl().initialize_ext;
         let object = self.object.as_ptr();

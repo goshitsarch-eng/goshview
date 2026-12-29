@@ -51,6 +51,8 @@ pub struct Session {
     display_id: String,
     picture: Option<Arc<RenderImage>>,
     size: (u32, u32),
+    /// The last picture was decoded on the GPU.
+    hardware: bool,
     /// Pictures replaced since the last draw, still in the graphics memory.
     old: Vec<Arc<RenderImage>>,
     cursor: CursorStyle,
@@ -108,6 +110,7 @@ impl Session {
             display_id: connected.display_id,
             picture: None,
             size: (16, 9),
+            hardware: false,
             old: Vec::new(),
             cursor: CursorStyle::Arrow,
             held: Held::default(),
@@ -209,7 +212,11 @@ impl Session {
             return;
         };
         self.status = if self.picture.is_some() {
-            format!("{}×{}  {:.0} ms", self.size.0, self.size.1, stats.rtt_ms)
+            let decoder = if self.hardware { "GPU" } else { "CPU" };
+            format!(
+                "{}×{}  {:.0} ms  decoding on the {decoder}",
+                self.size.0, self.size.1, stats.rtt_ms
+            )
         } else {
             "Waiting for the picture…".into()
         };
@@ -267,6 +274,7 @@ impl Root {
             Event::Video(VideoEvent::Picture) => {
                 if let Some(picture) = session.video.take() {
                     let size = (picture.width, picture.height);
+                    session.hardware = picture.hardware;
                     if let Some(image) = render_image(picture) {
                         session.old.extend(session.picture.replace(image));
                         session.size = size;

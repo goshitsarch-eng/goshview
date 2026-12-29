@@ -44,6 +44,8 @@ pub mod convert;
 pub mod decode;
 mod error;
 mod ffi;
+mod h264;
+mod hardware;
 mod software;
 
 use goshview_media::{BoxError, Codec, EncodedFrame, EncoderConfig, Frame, Pixels, VideoEncoder};

@@ -20,7 +20,10 @@ Usage: goshview [address]
 
 See and control another computer. Without an address, pick a machine found on
 your tailnet, or type what its host prints, such as desk.tailnet.ts.net or
-http://192.168.1.5:7444/t/TOKEN. --list prints the machines found.";
+http://192.168.1.5:7444/t/TOKEN. --list prints the machines found.
+
+Video is decoded on the GPU where VA-API can, and on the CPU otherwise. Set
+GOSHVIEW_SOFTWARE_DECODE=1 to keep it on the CPU.";
 
 fn list() {
     match goshview_client::discover::machines() {

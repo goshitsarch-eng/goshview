@@ -16,6 +16,8 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+    /// Decoded on the GPU.
+    pub hardware: bool,
 }
 
 /// What the decoder tells the application.
@@ -84,15 +86,18 @@ fn decode(
     shared: &Shared,
     notify: &(dyn Fn(VideoEvent) + Send + Sync),
 ) {
-    let mut decoder = None;
+    let mut decoder: Option<Decoder> = None;
     for unit in units {
         if shared.broken.load(Ordering::Acquire) {
             if !unit.keyframe {
                 continue;
             }
             shared.broken.store(false, Ordering::Release);
-            // A decoder that failed is not trusted to carry on.
-            decoder = None;
+            if let Some(active) = &mut decoder
+                && active.reset().is_err()
+            {
+                decoder = None;
+            }
         }
         let active = match &mut decoder {
             Some(active) => active,
@@ -104,14 +109,20 @@ fn decode(
                 }
             },
         };
-        match active.decode(&unit.data) {
-            Ok(Some(picture)) => {
+        let decoded = active.decode(&unit.data).map(|picture| {
+            picture.map(|picture| {
                 let mut bgra = Vec::new();
                 picture.to_bgra(&mut bgra);
+                (picture.width() as u32, picture.height() as u32, bgra)
+            })
+        });
+        match decoded {
+            Ok(Some((width, height, bgra))) => {
                 let picture = Picture {
-                    width: picture.width() as u32,
-                    height: picture.height() as u32,
+                    width,
+                    height,
                     bgra,
+                    hardware: active.is_hardware(),
                 };
                 let waiting = shared
                     .newest

@@ -10,3 +10,4 @@ repository.workspace = true
 [dependencies]
 goshview-media = { path = "../goshview-media" }
 libloading = "0.9"
+yuv = "0.8.23"

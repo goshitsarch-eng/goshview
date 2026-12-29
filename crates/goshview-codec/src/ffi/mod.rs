@@ -5,6 +5,7 @@
 
 pub(crate) mod openh264;
 pub(crate) mod openh264_decode;
+pub(crate) mod va;
 pub(crate) mod x264;
 
 use libloading::Library;

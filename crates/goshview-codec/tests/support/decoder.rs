@@ -16,8 +16,8 @@ pub struct Decoder(decode::Decoder);
 
 fn copy(picture: decode::Picture<'_>) -> Picture {
     let y = picture.y_rows().flatten().copied().collect();
-    let u = picture.uv_rows().flat_map(|(u, _)| u).copied().collect();
-    let v = picture.uv_rows().flat_map(|(_, v)| v).copied().collect();
+    let (mut u, mut v) = (Vec::new(), Vec::new());
+    picture.chroma(&mut u, &mut v);
     Picture {
         width: picture.width(),
         height: picture.height(),
@@ -29,7 +29,7 @@ fn copy(picture: decode::Picture<'_>) -> Picture {
 
 impl Decoder {
     pub fn new() -> Self {
-        Self(decode::Decoder::new().expect("libopenh264 is needed to decode"))
+        Self(decode::Decoder::software().expect("libopenh264 is needed to decode"))
     }
 
     /// Takes the next access unit and returns a picture if one is ready. For
