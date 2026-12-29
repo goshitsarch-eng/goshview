@@ -4,7 +4,7 @@
 mod common;
 
 use std::net::{Ipv4Addr, TcpListener};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use common::*;
@@ -24,12 +24,17 @@ fn sign_in(host: &Host, token: &str) -> Reply {
         .send()
 }
 
+/// A port to start a listener on. It comes from below the range the system hands
+/// out by itself, so that no socket of a test running alongside takes it first.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let base = 20000 + (std::process::id() % 99) as u16 * 100;
+    loop {
+        let port = base + NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 #[test]
