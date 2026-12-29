@@ -1,0 +1,43 @@
+# Checked by `cargo deny --all-features check`, in CI too.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Unpublished crates are not checked: goshview's own, and GoshUI-GPUI, which
+# has no licence to name. See THIRD_PARTY_LICENSES.md.
+private = { ignore = true }
+# Compatible with the AGPL-3.0-only that goshview is under.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# Private: see THIRD_PARTY_LICENSES.md.
+allow-git = ["https://github.com/goshitsarch-eng/GoshUI-GPUI"]

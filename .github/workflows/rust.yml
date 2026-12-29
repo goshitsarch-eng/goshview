@@ -1,0 +1,93 @@
+name: Rust
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # So that git's URL rewriting below applies to what Cargo fetches.
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+
+jobs:
+  check:
+    name: Format, lint, test and build
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 60
+    steps:
+      - name: Install tools and libraries
+        run: >
+          dnf -y install git gcc gcc-c++ clang cmake pkgconf-pkg-config rustup
+          wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel
+          openssl-devel pipewire-devel fontconfig-devel freetype-devel
+          alsa-lib-devel vulkan-loader-devel openh264
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Give access to GoshUI-GPUI
+        env:
+          GOSHUI_TOKEN: ${{ secrets.GOSHUI_TOKEN }}
+        run: |
+          if [ -z "$GOSHUI_TOKEN" ]; then
+            echo "::error::The GOSHUI_TOKEN secret is not set. The window depends on the private repository goshitsarch-eng/GoshUI-GPUI: add a fine-grained token that can read its contents."
+            exit 1
+          fi
+          git config --global url."https://x-access-token:${GOSHUI_TOKEN}@github.com/goshitsarch-eng/GoshUI-GPUI".insteadOf https://github.com/goshitsarch-eng/GoshUI-GPUI
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: |
+          rustup-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # What needs no desktop. tools/test.sh runs the rest inside a headless
+      # sway, and is not run here.
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build for release
+        run: cargo build --workspace --release --locked
+
+      - name: Check advisories, licences and sources
+        run: |
+          cargo install --locked cargo-deny@0.22.3
+          cargo deny --all-features check
