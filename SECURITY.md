@@ -5,9 +5,8 @@ audit.
 
 ## Reporting a problem
 
-Use **Report a vulnerability** on this repository's Security tab, if it is
-offered. If it is not, there is no private channel yet, so please do not post the
-details publicly.
+Use **Report a vulnerability** on this repository's Security tab. It reaches the
+maintainer privately, so please do not post the details publicly.
 
 Report problems with goshview here, not to TailRemote's author. Report problems
 with a TailRemote host to the
