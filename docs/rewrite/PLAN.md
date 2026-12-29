@@ -65,8 +65,10 @@ tree as the reference until the Rust replacement for it is proven.
 
   Against the original hosts: the same checks passed by hand with the Linux C
   host in direct network mode. Over Tailscale, watch-only sessions with a macOS
-  and a Windows host decoded every frame and received sound. Input, clipboard
-  and display switching are not yet confirmed against either.
+  and a Windows host decoded every frame and received sound. The viewer then
+  worked from a GNOME desktop against a Windows host (picture, mouse and
+  keyboard, 2026-12-28). Input to a macOS host, clipboard and display switching
+  are not yet confirmed.
 
   Windows and macOS hosts are stricter than the Linux one: they need an `Origin`
   header on every change, and Windows rejects a whole number written with a
@@ -86,7 +88,7 @@ Not yet done in the viewer:
   Virtual keyboards with keymaps of their own would send wrong keys anywhere.
 - Text from input methods, pointer lock, and file transfer.
 - Hiding the local pointer: GPUI has no such cursor style.
-- It has only run on headless sway, not on KDE or GNOME.
+- It has not run on KDE, and on GNOME it has no title bar of its own.
 
 Tokens of remembered hosts are kept unencrypted in
 `~/.config/goshview/viewer.json`, readable by its owner only.
