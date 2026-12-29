@@ -20,7 +20,7 @@ use goshui::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use goshui::own_controls::readable;
 use goshui::shell::Header;
 use goshui::theme::{scaled, scaled_px};
-use goshview_client::{Call, Host};
+use goshview_client::{Call, CallOptions, Host};
 use goshview_proto::api;
 use goshview_proto::input::{HostMessage, ModifierBits, ViewerMessage};
 use goshview_rtc::session::ViewerEvent;
@@ -39,6 +39,9 @@ const PIXELS_PER_LINE: f32 = 100.0 / 3.0;
 const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// How often raw keys are collected when nothing else prompts it.
 const KEY_POLL: Duration = Duration::from_millis(5);
+/// Pictures a second asked of the host in a hidden tab: the fewest there are
+/// to ask for. Hosts ignore anything but 30, 60, 90 and 120.
+const HIDDEN_FPS: u32 = 30;
 /// From this width, at 100%, the header's controls are words.
 const WORDS: f32 = 1100.;
 /// From this width there is room for the line about the picture.
@@ -73,6 +76,21 @@ const LESS_USED: [(&str, &str, CarbonIcon, Run); 3] = [
         |_, window, _| window.toggle_fullscreen(),
     ),
 ];
+
+/// A control's words and sign as things stand: full screen is left the way it
+/// is entered.
+fn now(
+    window: &Window,
+    id: &str,
+    label: &'static str,
+    icon: CarbonIcon,
+) -> (&'static str, CarbonIcon) {
+    if id == "fullscreen" && window.is_fullscreen() {
+        ("Leave full screen", CarbonIcon::Minimize)
+    } else {
+        (label, icon)
+    }
+}
 
 /// What there is room for in the header.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,7 +204,14 @@ pub struct Session {
     buttons: u8,
     status: String,
     pub(crate) notice: Option<(String, Instant)>,
-    _tasks: [Task<()>; 2],
+    /// The attempt that opened it, which its events are marked with.
+    pub id: u64,
+    /// The address it was opened at.
+    pub origin: String,
+    /// Whether to play this host's sound while it is on screen.
+    sound_wanted: bool,
+    /// In a tab that is not the one on screen.
+    hidden: bool,
 }
 
 fn render_image(picture: Picture) -> Option<Arc<RenderImage>> {
@@ -225,32 +250,38 @@ pub fn session_keys(window: &mut Window, cx: &mut Context<Goshview>) -> Subscrip
     })
 }
 
+/// What runs while any session is open: collecting raw keys, and keeping the
+/// line about the picture current.
+pub fn session_tasks(window: &mut Window, cx: &mut Context<Goshview>) -> [Task<()>; 2] {
+    let keys = cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor().timer(KEY_POLL).await;
+            let collected = this.update_in(cx, |this, window, cx| this.collect_keys(window, cx));
+            if collected.is_err() {
+                break;
+            }
+        }
+    });
+    let statistics = cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let updated = this.update(cx, |this, cx| {
+                if let Some(session) = this.session() {
+                    session.refresh_status();
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        }
+    });
+    [keys, statistics]
+}
+
 impl Session {
-    pub fn new(connected: Connected, window: &mut Window, cx: &mut Context<Goshview>) -> Self {
-        let keys = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(KEY_POLL).await;
-                let collected =
-                    this.update_in(cx, |this, window, cx| this.collect_keys(window, cx));
-                if collected.is_err() {
-                    break;
-                }
-            }
-        });
-        let statistics = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let updated = this.update(cx, |this, cx| {
-                    if let Some(session) = this.session() {
-                        session.refresh_status();
-                        cx.notify();
-                    }
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        });
+    pub fn new(connected: Connected, id: u64, origin: String) -> Self {
+        let sound_wanted = connected.sound.is_on();
         Self {
             host: connected.host,
             call: connected.call,
@@ -274,8 +305,59 @@ impl Session {
             buttons: 0,
             status: "Waiting for the picture…".into(),
             notice: None,
-            _tasks: [keys, statistics],
+            id,
+            origin,
+            sound_wanted,
+            hidden: false,
         }
+    }
+
+    /// Takes the newest picture, if one waits. The decoder announces no other
+    /// until this one is taken.
+    pub fn take_picture(&mut self) {
+        let Some(picture) = self.video.take() else {
+            return;
+        };
+        let size = (picture.width, picture.height);
+        self.hardware = picture.hardware;
+        if let Some(image) = render_image(picture) {
+            self.old.extend(self.picture.replace(image));
+            self.size = size;
+        }
+    }
+
+    /// A session out of sight plays and decodes nothing, and asks its host for
+    /// fewer pictures.
+    pub fn set_hidden(&mut self, hidden: bool, events: Events) {
+        if std::mem::replace(&mut self.hidden, hidden) == hidden {
+            return;
+        }
+        self.video.set_paused(hidden);
+        if hidden {
+            self.sound.turn_off();
+        } else {
+            if let Some(call) = &self.call {
+                call.request_keyframe();
+            }
+            if self.sound_wanted {
+                turn_sound_on(&self.sound, events.clone());
+            }
+        }
+        // Back on screen, what connecting asked for.
+        let fps = if hidden {
+            HIDDEN_FPS
+        } else {
+            CallOptions::default().fps
+        };
+        self.in_background(events, move |host, session| {
+            let request = api::StreamRequest {
+                fps: Some(fps),
+                ..Default::default()
+            };
+            // A host that cannot slow down carries on as before.
+            let _ = host.change_stream(session, &request);
+            Ok(None)
+        });
     }
 
     pub fn close(mut self, window: &mut Window) {
@@ -320,8 +402,10 @@ impl Session {
     fn toggle_sound(&mut self, events: Events) -> bool {
         if self.sound.is_on() {
             self.sound.turn_off();
+            self.sound_wanted = false;
             return false;
         }
+        self.sound_wanted = true;
         turn_sound_on(&self.sound, events.clone());
         if self.audio == Audio::Absent
             && let Some(call) = &self.call
@@ -438,15 +522,15 @@ impl Goshview {
         }
     }
 
-    /// A keystroke while a session is on screen. `true` keeps the window from
+    /// A keystroke while sessions are open. `true` keeps the window from
     /// acting on it.
-    fn session_keystroke(
+    pub fn session_keystroke(
         &mut self,
         keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.session().is_none() {
+        if self.tabs.is_empty() {
             return false;
         }
         if keys_are_the_windows(window, cx) {
@@ -454,18 +538,28 @@ impl Goshview {
             drop(self.keyboard.poll());
             return false;
         }
-        let leave = chord(keystroke, "q");
-        if leave || chord(keystroke, "f") {
+        let Some(shown) = self.shown() else {
+            // On the pages, the tabs can be gone back to.
+            return self.tab_chord(keystroke, window, cx);
+        };
+        if ["q", "f", "t", "n", "p"]
+            .iter()
+            .any(|key| chord(keystroke, key))
+        {
             // The last key of the chord is the window's, not the host's, and
             // what led up to it is let go there.
             drop(self.keyboard.poll());
             if let Some(session) = self.session() {
                 session.release_keys();
             }
-            if leave {
-                self.leave(None, window, cx);
-            } else {
+            if chord(keystroke, "q") {
+                self.close_tab(shown, None, window, cx);
+            } else if chord(keystroke, "f") {
                 window.toggle_fullscreen();
+            } else if chord(keystroke, "t") {
+                self.show_pages(window, cx);
+            } else {
+                self.tab_chord(keystroke, window, cx);
             }
         } else if self.keyboard.is_raw() {
             self.collect_keys(window, cx);
@@ -473,6 +567,33 @@ impl Goshview {
             && let Some(session) = self.session()
         {
             session.key(code, true);
+        }
+        true
+    }
+
+    /// Goes to the next or the previous tab. `true` if `keystroke` asked for it.
+    fn tab_chord(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let forward = chord(keystroke, "n");
+        let count = self.tabs.len();
+        if count == 0 || !(forward || chord(keystroke, "p")) {
+            return false;
+        }
+        let now = self
+            .shown()
+            .and_then(|id| self.tabs.iter().position(|session| session.id == id));
+        let next = match now {
+            Some(at) if forward => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
+            None if forward => 0,
+            None => count - 1,
+        };
+        if let Some(id) = self.tabs.get(next).map(|session| session.id) {
+            self.show_tab(id, window, cx);
         }
         true
     }
@@ -514,21 +635,27 @@ impl Goshview {
         }
     }
 
-    pub fn session_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
-        let events = self.events();
-        let Some(session) = self.session() else {
+    pub fn session_event(
+        &mut self,
+        id: u64,
+        event: Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let events = self.events_for(id);
+        // What a hidden host sends of its own accord leaves the clipboard alone.
+        let shown = self.shown() == Some(id);
+        // What an abandoned attempt sends finds no tab.
+        let Some(session) = self.tab(id) else {
             return;
         };
         let mut end = None;
         match event {
             Event::Video(VideoEvent::Picture) => {
-                if let Some(picture) = session.video.take() {
-                    let size = (picture.width, picture.height);
-                    session.hardware = picture.hardware;
-                    if let Some(image) = render_image(picture) {
-                        session.old.extend(session.picture.replace(image));
-                        session.size = size;
-                    }
+                session.take_picture();
+                // A window that is not redrawn, minimised say, would keep them.
+                if session.old.len() > 2 {
+                    session.drop_old_pictures(window);
                 }
             }
             Event::Video(VideoEvent::KeyframeNeeded) => {
@@ -544,10 +671,10 @@ impl Goshview {
                 Some(HostMessage::CursorShape { cursor }) => {
                     session.cursor = cursor_style(&cursor);
                 }
-                Some(HostMessage::ClipboardText { text }) => {
+                Some(HostMessage::ClipboardText { text }) if shown => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
-                Some(HostMessage::ClipboardTextFetch) => {
+                Some(HostMessage::ClipboardTextFetch) if shown => {
                     session.in_background(events, |host, _| {
                         Ok(Some(Event::Clipboard(host.clipboard()?)))
                     });
@@ -579,7 +706,7 @@ impl Goshview {
             Event::Displays(displays) => session.displays = displays,
         }
         if let Some(why) = end {
-            self.leave(Some(why), window, cx);
+            self.close_tab(id, Some(why), window, cx);
         }
     }
 
@@ -661,8 +788,7 @@ impl Goshview {
     }
 
     fn toggle_sound(&mut self) {
-        let events = self.events();
-        if let Some(session) = self.session() {
+        if let Some((session, events)) = self.shown_session() {
             let on = session.toggle_sound(events);
             self.set_muted(!on);
         }
@@ -670,8 +796,7 @@ impl Goshview {
 
     fn send_clipboard(&mut self, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let events = self.events();
-        let Some(session) = self.session() else {
+        let Some((session, events)) = self.shown_session() else {
             return;
         };
         match text {
@@ -684,8 +809,7 @@ impl Goshview {
     }
 
     fn get_clipboard(&mut self) {
-        let events = self.events();
-        if let Some(session) = self.session() {
+        if let Some((session, events)) = self.shown_session() {
             session.in_background(events, |host, _| {
                 Ok(Some(Event::Clipboard(host.clipboard()?)))
             });
@@ -710,8 +834,7 @@ impl Goshview {
             };
             let _ = view.update(cx, |this, cx| {
                 this.control(window, cx, |this, _, _| {
-                    let events = this.events();
-                    if let Some(session) = this.session() {
+                    if let Some((session, events)) = this.shown_session() {
                         session.switch_to(events, id);
                     }
                 });
@@ -799,13 +922,15 @@ impl Goshview {
         ));
         if room.folded {
             let view = cx.weak_entity();
+            let less_used =
+                LESS_USED.map(|(id, label, icon, run)| (now(window, id, label, icon).0, run));
             header = header.end(
                 IconButton::new("more", CarbonIcon::OverflowMenuVertical, "More actions")
                     .dropdown_menu(move |mut menu, _, _| {
                         if let Some(displays) = &displays {
                             menu = displays.items(menu).separator();
                         }
-                        for (_, label, _, run) in LESS_USED {
+                        for (label, run) in less_used {
                             let view = view.clone();
                             menu = menu.item(PopupMenuItem::new(label).on_click(
                                 move |_, window, cx| {
@@ -814,20 +939,35 @@ impl Goshview {
                                 },
                             ));
                         }
-                        menu
+                        let view = view.clone();
+                        menu.separator()
+                            .item(
+                                PopupMenuItem::new("New tab").on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| this.show_pages(window, cx));
+                                }),
+                            )
                     }),
             );
         } else {
             for (id, label, icon, run) in LESS_USED {
+                let (label, icon) = now(window, id, label, icon);
                 header = header.end(control(id, label, icon, ButtonKind::Ghost, run, cx));
             }
+            header = header.end(
+                IconButton::new("new-tab", CarbonIcon::Add, "New tab")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_pages(window, cx))),
+            );
         }
         header = header.end(control(
             "disconnect",
             "Disconnect",
             CarbonIcon::Close,
             ButtonKind::DangerGhost,
-            |this, window, cx| this.leave(None, window, cx),
+            |this, window, cx| {
+                if let Some(id) = this.shown() {
+                    this.close_tab(id, None, window, cx);
+                }
+            },
             cx,
         ));
         header.into_any_element()
@@ -904,6 +1044,8 @@ impl Goshview {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let header = self.header(window, cx);
+        // With one session there is nothing to choose between.
+        let tabs = (self.tabs.len() > 1).then(|| self.tab_strip(cx));
         let screen = self.screen(cx);
         div()
             .size_full()
@@ -920,6 +1062,7 @@ impl Goshview {
                 this.modifiers_changed(event, window, cx);
             }))
             .child(header)
+            .children(tabs)
             .child(screen)
     }
 }

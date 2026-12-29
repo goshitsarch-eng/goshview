@@ -74,6 +74,25 @@ grim "$out/viewer.png"
 sound_switch
 until_true 10 silent || fail "the sound did not stop: $(heard)"
 
+# The clipboard, both ways, by the header's buttons.
+sent='to the host: aB3 $~^|"'
+wl-copy -- "$sent"
+target/debug/examples/inject move 0.668 0.028 sleep 200 click
+host_has_it() {
+    : >"$out/read-clipboard"
+    sleep 0.4
+    [ -e "$out/clipboard" ] && [ "$(cat "$out/clipboard")" = "$sent" ]
+}
+until_true 10 host_has_it ||
+    fail "Send clipboard did not reach the host: $(cat "$out/clipboard" 2>/dev/null)"
+: >"$out/fill-clipboard"
+sleep 1
+target/debug/examples/inject move 0.763 0.028 sleep 200 click
+have_the_hosts() {
+    [ "$(wl-paste --no-newline 2>/dev/null)" = 'from the host: Zy9 !@#' ]
+}
+until_true 25 have_the_hosts || fail "Get clipboard brought: $(wl-paste --no-newline 2>&1)"
+
 # The picture is 1280x720 fitted below a 40 pixel header: 1209x680 at (36, 40).
 # The host's (300, 250), inside wev, is therefore at (319, 276) here.
 target/debug/examples/inject move 0.249 0.383 sleep 300 click sleep 300 \
@@ -133,4 +152,72 @@ target/debug/examples/inject down ControlLeft down AltLeft down ShiftLeft key Ke
     up ShiftLeft up AltLeft up ControlLeft
 until_true 25 shows_chooser || fail "Ctrl+Alt+Shift+Q did not disconnect"
 
-echo "e2e: picture, sound, click, keys, reconnection and the disconnect chord all work"
+# Two hosts at once, each in a tab.
+shows_second() {
+    set -- $(pixel "1000,600")
+    [ "$1" -ge 149 ] && [ "$1" -le 165 ] &&
+        [ "$2" -ge 34 ] && [ "$2" -le 50 ] &&
+        [ "$3" -ge 106 ] && [ "$3" -le 122 ]
+}
+# Ctrl+Alt+Shift and a key: the window's own chords.
+own() {
+    target/debug/examples/inject down ControlLeft down AltLeft down ShiftLeft key "$1" \
+        up ShiftLeft up AltLeft up ControlLeft sleep 300
+}
+# Types the second host's address, key by key.
+type_address() {
+    keys="down ControlLeft key KeyA up ControlLeft"
+    keys="$keys key KeyH key KeyT key KeyT key KeyP"
+    keys="$keys down ShiftLeft key Semicolon up ShiftLeft key Slash key Slash"
+    for digit in 1 2 7; do keys="$keys key Digit$digit"; done
+    for digit in 0 0 1; do keys="$keys key Period key Digit$digit"; done
+    keys="$keys down ShiftLeft key Semicolon up ShiftLeft"
+    for digit in 1 7 4 4 3; do keys="$keys key Digit$digit"; done
+    keys="$keys key Slash key KeyT key Slash down ShiftLeft key KeyF up ShiftLeft"
+    for digit in 3 4 5 6; do keys="$keys key Digit$digit"; done
+    keys="$keys down ShiftLeft key KeyE up ShiftLeft key Enter"
+    target/debug/examples/inject $keys
+}
+got() {
+    grep -q "sym: $2 " "$1/wev.log"
+}
+
+until_true 50 grep -qs 'is running' "$out/second/host.log" || fail "the second host did not start"
+target/debug/examples/inject key Enter
+until_true 100 shows_remote || fail "could not connect a third time"
+until_true 10 hears_tone || fail "no sound in the first tab: $(heard)"
+own KeyT
+until_true 25 shows_chooser || fail "Ctrl+Alt+Shift+T did not show the pages"
+until_true 10 silent || fail "a hidden tab is still heard: $(heard)"
+type_address
+until_true 100 shows_second || fail "the second host did not appear in a tab of its own"
+silent || fail "the first tab is heard behind the second: $(heard)"
+# While nobody looks, the first screen changes and then holds still.
+shows_repainted() {
+    set -- $(pixel "1000,600")
+    [ "$1" -ge 23 ] && [ "$1" -le 39 ] &&
+        [ "$2" -ge 87 ] && [ "$2" -le 103 ] &&
+        [ "$3" -ge 131 ] && [ "$3" -le 147 ]
+}
+touch "$out/repaint"
+sleep 1
+target/debug/examples/inject key KeyB
+until_true 50 got "$out/second" b || fail "keys did not reach the second host"
+own KeyP
+until_true 25 shows_repainted ||
+    fail "back in the first tab, its screen is not as it now is: $(pixel "1000,600")"
+until_true 10 hears_tone || fail "the first tab's sound did not come back: $(heard)"
+target/debug/examples/inject key KeyJ
+until_true 50 got "$out" j || fail "keys did not reach the first host again"
+! got "$out" b || fail "the second tab's key reached the first host"
+! got "$out/second" j || fail "the first tab's key reached the second host"
+grim "$out/tabs.png"
+# Closing a tab shows the other, and closing the last the pages.
+own KeyN
+until_true 25 shows_second || fail "Ctrl+Alt+Shift+N did not go to the next tab"
+own KeyQ
+until_true 25 shows_repainted || fail "closing a tab did not show its neighbour"
+own KeyQ
+until_true 25 shows_chooser || fail "closing the last tab did not show the pages"
+
+echo "e2e: picture, sound, click, keys, reconnection, the chords and two tabs all work"

@@ -69,6 +69,7 @@ pub struct DirectSettings {
     pub enabled: Option<bool>,
     pub port: Option<u16>,
     pub token: Option<String>,
+    pub open: Option<bool>,
 }
 
 impl std::fmt::Debug for DirectSettings {
@@ -77,6 +78,7 @@ impl std::fmt::Debug for DirectSettings {
             .debug_struct("DirectSettings")
             .field("enabled", &self.enabled)
             .field("port", &self.port)
+            .field("open", &self.open)
             .finish_non_exhaustive()
     }
 }
@@ -107,15 +109,18 @@ impl Settings {
                 .and_then(Value::as_str)
                 .filter(|token| token::is_usable(token))
                 .map(str::to_owned),
+            open: direct.get("open").and_then(Value::as_bool),
         }
     }
 
-    pub fn save_direct(&self, enabled: bool, port: u16, token: &str) -> io::Result<()> {
+    pub fn save_direct(&self, enabled: bool, port: u16, token: &str, open: bool) -> io::Result<()> {
         self.update(|root| {
-            root.insert(
-                "directNetwork".to_owned(),
-                json!({ "enabled": enabled, "port": port, "token": token }),
-            );
+            let mut direct = json!({ "enabled": enabled, "port": port, "token": token });
+            // Absent unless chosen, so that nothing is open by omission.
+            if open {
+                direct["open"] = true.into();
+            }
+            root.insert("directNetwork".to_owned(), direct);
         })
     }
 
@@ -544,7 +549,7 @@ mod tests {
         .unwrap();
         let id = settings.device_id().unwrap();
         assert_eq!(id.len(), 32);
-        settings.save_direct(true, 8000, "AB01CD").unwrap();
+        settings.save_direct(true, 8000, "AB01CD", false).unwrap();
         assert_eq!(settings.device_id().unwrap(), id);
         assert!(settings.share_tab_is_direct());
         assert_eq!(
@@ -553,8 +558,13 @@ mod tests {
                 enabled: Some(true),
                 port: Some(8000),
                 token: Some("AB01CD".to_owned()),
+                open: None,
             }
         );
+        settings.save_direct(true, 8000, "AB01CD", true).unwrap();
+        assert_eq!(settings.direct().open, Some(true));
+        settings.save_direct(true, 8000, "AB01CD", false).unwrap();
+        assert_eq!(settings.direct().open, None);
         assert_eq!(settings.read().get("other"), Some(&json!([1, 2])));
         assert_eq!(mode(&scratch.0.join(FILE)), 0o600);
         settings.save_share_tab_is_direct(false).unwrap();
@@ -603,7 +613,7 @@ mod tests {
         symlink(&real, &link).unwrap();
         assert!(
             Settings::new(&link)
-                .save_direct(true, 8000, "AB01CD")
+                .save_direct(true, 8000, "AB01CD", false)
                 .is_err()
         );
         assert!(Settings::new(&link).write_local_key(KEY).is_err());

@@ -112,6 +112,7 @@ impl System for Demo {
                     enabled: true,
                     port: 7444,
                     token: token.into(),
+                    open: false,
                     error: None,
                 }),
                 sessions: vec![api::SessionSummary {
@@ -167,9 +168,12 @@ impl System for Demo {
             message: "This is a demonstration: there is no computer at the other end.".into(),
             ..Failure::default()
         };
-        if !request.address.host.starts_with("media-shelf") {
+        // Two of them, so that there is something to have tabs of.
+        let name = request.address.host.split('.').next().unwrap_or_default();
+        if !["media-shelf", "workshop"].contains(&name) {
             return Err(nobody());
         }
+        let name = name.to_owned();
         let display = |id: &str, name: &str, primary| api::Display {
             id: id.into(),
             name: name.into(),
@@ -182,7 +186,7 @@ impl System for Demo {
             video: Video::start(|_| {}).map_err(|_| nobody())?,
             sound: Sound::default(),
             has_audio: true,
-            name: "media-shelf".into(),
+            name,
             displays: vec![display("1", "Left", true), display("2", "Right", false)],
             display_id: "1".into(),
         }))

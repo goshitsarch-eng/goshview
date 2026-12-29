@@ -628,7 +628,7 @@ impl Share {
             return parts
                 .child(readable(
                     "what",
-                    "Lets viewers without Tailscale connect, with a token.",
+                    "Lets viewers without Tailscale connect over this network.",
                 ))
                 .into_any_element();
         }
@@ -688,10 +688,40 @@ impl Share {
                     cx.notify();
                 }))
         });
-        let rotate = Button::new("rotate", "New token")
-            .kind(ButtonKind::DangerTertiary)
-            .size(ControlSize::Small)
-            .on_click(cx.listener(|this, _, window, cx| this.ask_new_token(window, cx)));
+        let open = direct.open;
+        // There is no token to replace while none is asked.
+        let rotate = (!open).then(|| {
+            Button::new("rotate", "New token")
+                .kind(ButtonKind::DangerTertiary)
+                .size(ControlSize::Small)
+                .on_click(cx.listener(|this, _, window, cx| this.ask_new_token(window, cx)))
+        });
+        let without_token = Toggle::new("open", "Connect without a token")
+            .on(open)
+            .on_change(cx.processor(|this, on: bool, _, cx| {
+                let request = api::DirectRequest {
+                    open: Some(on),
+                    ..api::DirectRequest::default()
+                };
+                this.set_direct(request, cx);
+            }));
+        let password = matches!(
+            self.seen.as_ref().map(|seen| &seen.password),
+            Some(Ok(true))
+        );
+        let exposed = open.then(|| {
+            if password {
+                InlineNotification::new("open-to-all", Status::Warning, "No token is asked")
+                    .text("Anyone on this network who has the password can control this computer.")
+            } else {
+                InlineNotification::new(
+                    "open-to-all",
+                    Status::Error,
+                    "Anyone on this network can control this computer",
+                )
+                .text("Nothing is asked of them. Set a password, or turn this off.")
+            }
+        });
         parts
             // Before the address, so that it is read before the address is used.
             .child(InlineNotification::new(
@@ -699,9 +729,11 @@ impl Share {
                 Status::Warning,
                 "Not encrypted: use it only on a network you trust.",
             ))
+            .child(without_token)
+            .children(exposed)
             .child(port_line)
             .children(url.map(|url| self.link(&url)))
-            .child(line().children(others).child(rotate))
+            .child(line().children(others).children(rotate))
             .into_any_element()
     }
 

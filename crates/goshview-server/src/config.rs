@@ -64,6 +64,8 @@ pub struct ServerConfig {
     pub direct_mode: bool,
     /// Use this direct network token instead of the saved or a new one.
     pub direct_token: Option<String>,
+    /// In direct mode, ask viewers on the local network for no token.
+    pub direct_open: bool,
     /// Do not run `tailscale serve`; something else forwards to the host.
     pub no_serve: bool,
     /// Take offers from programs on the host itself.
@@ -94,6 +96,7 @@ impl Default for ServerConfig {
             hostname: None,
             device_type: None,
             direct_bind: Ipv4Addr::UNSPECIFIED,
+            direct_open: false,
             direct_default_port: api::DEFAULT_DIRECT_PORT,
             limits: Limits::default(),
         }

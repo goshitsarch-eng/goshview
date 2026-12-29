@@ -1,5 +1,5 @@
 //! `POST /api/direct`: for programs on the host, and for viewers that already
-//! hold the token.
+//! hold the token. Only the host's own programs may open it to everyone.
 
 use std::sync::Arc;
 
@@ -23,10 +23,13 @@ pub(super) fn change(
     caller: Caller,
     request: &mut Request<'_>,
 ) -> Result<Response, Error> {
-    if !caller.local && !caller.direct {
+    if !caller.local && !caller.direct || caller.tokenless {
         return Err(Error::forbidden("Local access required."));
     }
     let body = json(app, request)?;
+    if !caller.local && body.get("open").is_some() {
+        return Err(Error::forbidden("Local access required."));
+    }
     let port = body
         .get("port")
         .map(|port| match whole(port) {
@@ -39,6 +42,7 @@ pub(super) fn change(
         enabled: body.get("enabled").map(|on| on == &Value::Bool(true)),
         port,
         rotate: flag(&body, "rotate") || flag(&body, "rotateToken"),
+        open: body.get("open").and_then(Value::as_bool),
     };
     let status = app.change_direct(change, Some(request.connection))?;
     Ok(Response::ok(&status))

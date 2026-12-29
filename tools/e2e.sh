@@ -13,11 +13,13 @@ cargo build -q -p goshview-audio --example tone
 
 out=$PWD/target/e2e
 rm -rf "$out"
-mkdir -p "$out"
+mkdir -p "$out/second"
 
 tools/headless.sh tools/e2e/remote.sh "$out" &
 remote=$!
-# Ask the remote session to end, whatever happens here.
-trap 'touch "$out/done"; wait "$remote" || true' EXIT INT TERM
+tools/headless.sh tools/e2e/remote.sh "$out/second" second &
+second=$!
+# Ask the remote sessions to end, whatever happens here.
+trap 'touch "$out/done" "$out/second/done"; wait "$remote" "$second" || true' EXIT INT TERM
 
 tools/headless.sh tools/e2e/local.sh "$out"

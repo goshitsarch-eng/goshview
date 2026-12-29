@@ -24,6 +24,8 @@ Commands:
   direct off          Share on the local network too, behind a token, or not
   direct port N       Choose the port for that
   direct rotate-token Make a new token, which signs viewers out
+  direct no-token     Let anyone on the local network in without the token
+  direct need-token   Ask for the token again
   direct status       Show whether it is on, and its addresses
   direct token        Print the token
   password set        Ask viewers for a password from now on
@@ -37,6 +39,7 @@ Options when running:
   --https-port N      Port that `tailscale serve` offers the host on
   --direct            No Tailscale: listen on the local network, behind a token
   --token T           Use this token for direct access
+  --no-token          With --direct, ask the local network for no token
   --bind ADDRESS      With --direct, listen only on this IPv4 address
   --no-serve          Do not run `tailscale serve`
   --allow-local       Accept viewers running on this computer
@@ -94,6 +97,8 @@ fn command(words: &[&str]) -> Option<Result<Command, String>> {
             Some(port(number).map(|port| Command::Direct(DirectAction::Port(port))))
         }
         ["direct", "rotate-token"] => direct(DirectAction::Rotate),
+        ["direct", "no-token"] => direct(DirectAction::Open(true)),
+        ["direct", "need-token"] => direct(DirectAction::Open(false)),
         ["direct", "status"] => direct(DirectAction::Status),
         ["direct", "token"] => direct(DirectAction::Token),
         ["wake", query] if !query.starts_with('-') => done(Command::Wake {
@@ -128,6 +133,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
             "--https-port" => options.config.https_port = port(&value()?)?,
             "--direct" => options.config.direct_mode = true,
             "--token" => options.config.direct_token = Some(value()?),
+            "--no-token" => options.config.direct_open = true,
             "--bind" => {
                 let text = value()?;
                 options.config.direct_bind = text
@@ -151,6 +157,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
     // the host.
     if !options.config.direct_bind.is_unspecified() && !options.config.direct_mode {
         return Err("--bind needs --direct".into());
+    }
+    if options.config.direct_open && !options.config.direct_mode {
+        return Err("--no-token needs --direct".into());
     }
     Ok(Command::Run(Box::new(options)))
 }
@@ -294,8 +303,17 @@ mod tests {
             assert!(config.direct_mode && config.no_serve && config.allow_local_offer);
             assert_eq!(config.direct_token.as_deref(), Some("AB12CD"));
             assert!(config.direct_bind.is_loopback());
+            // Only when asked for.
+            assert!(!config.direct_open);
             assert!(options.headless);
         }
+    }
+
+    #[test]
+    fn going_without_a_token_is_for_direct_mode() {
+        let options = run_with(&["--direct", "--no-token"]).unwrap();
+        assert!(options.config.direct_open);
+        assert!(run_with(&["--no-token"]).is_err());
     }
 
     #[test]
@@ -312,6 +330,8 @@ mod tests {
             (&["direct", "off"], "Direct(Off)"),
             (&["direct", "port", "8444"], "Direct(Port(8444))"),
             (&["direct", "rotate-token"], "Direct(Rotate)"),
+            (&["direct", "no-token"], "Direct(Open(true))"),
+            (&["direct", "need-token"], "Direct(Open(false))"),
             (&["direct", "status"], "Direct(Status)"),
             (&["direct", "token"], "Direct(Token)"),
             (&["password", "set"], "SetPassword"),

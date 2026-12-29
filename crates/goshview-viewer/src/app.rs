@@ -1,5 +1,5 @@
-//! The window: its frame, the three pages, and what moves between them and a
-//! session.
+//! The window: its frame, the three pages, the open sessions in their tabs, and
+//! what moves between them.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedSender};
-use goshui::controls::{Field, IconButton, Modal, ModalSize};
+use goshui::controls::{Field, IconButton, Modal, ModalSize, Status, TabKind, Tabs};
 use goshui::desktop::{AboutDialog, Command, Commands, Notice, NotificationCenter, ToastLayer};
 use goshui::kit::component::input::{InputEvent, InputState};
 use goshui::kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
-    actions, div,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, Keystroke, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Task, Window, actions, div,
 };
 use goshui::platform::{Autosave, AutosaveEvent, Store, WindowPlace};
 use goshui::shell::{AppShell, ShellState, SideNav, StatusBar, shell_state};
@@ -26,7 +26,7 @@ use crate::config::{Config, Recent};
 use crate::connect::{Connected, Dial, Event, Events, Failure, hang_up};
 use crate::keyboard::Keyboard;
 use crate::preferences::{self, Preferences};
-use crate::session::{Session, session_keys};
+use crate::session::{Session, session_keys, session_tasks};
 use crate::share::Share;
 use crate::system::System;
 
@@ -92,12 +92,6 @@ impl Page {
     }
 }
 
-pub enum Screen {
-    Choose,
-    Dialing(String),
-    Session(Box<Session>),
-}
-
 pub struct Goshview {
     pub system: Arc<dyn System>,
     pub config: Config,
@@ -108,7 +102,17 @@ pub struct Goshview {
     commands: Entity<Commands>,
     pub notices: Entity<NotificationCenter>,
     pub page: Page,
-    pub screen: Screen,
+    /// The open sessions, in the order of their tabs.
+    pub tabs: Vec<Session>,
+    /// The session on screen. `None` while the pages are.
+    shown: Option<u64>,
+    /// The host being connected to.
+    pub dialing: Option<String>,
+    /// A password to ask for once no session has the keys: what is typed for a
+    /// host must not turn into what is sent to another.
+    ask_later: Option<(String, Option<String>)>,
+    /// Runs while a session is open.
+    live: Option<[Task<()>; 2]>,
     pub address: Entity<InputState>,
     pub token: Entity<InputState>,
     pub password: Entity<InputState>,
@@ -190,10 +194,8 @@ impl Goshview {
             cx.observe_window_bounds(window, |this, window, cx| this.save_preferences(window, cx)),
             // Without raw keys, nothing else says that held keys were let go.
             cx.observe_window_activation(window, |this, window, _| {
-                if !window.is_window_active()
-                    && let Some(session) = this.session()
-                {
-                    session.release_keys();
+                if !window.is_window_active() {
+                    this.release_keys();
                 }
             }),
         ];
@@ -226,10 +228,8 @@ impl Goshview {
         cx.spawn_in(window, async move |this, cx| {
             while let Some((attempt, event)) = receiver.next().await {
                 let alive = this.update_in(cx, |this, window, cx| {
-                    if attempt == this.attempt {
-                        this.session_event(event, window, cx);
-                        cx.notify();
-                    }
+                    this.session_event(attempt, event, window, cx);
+                    cx.notify();
                 });
                 if alive.is_err() {
                     break;
@@ -243,9 +243,9 @@ impl Goshview {
         address.update(cx, |state, cx| state.focus(window, cx));
         // Shortcuts only work while something in the window has the focus.
         subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
-            let to = match this.screen {
-                Screen::Session(_) => &this.session_focus,
-                _ => &this.focus,
+            let to = match this.shown {
+                Some(_) => &this.session_focus,
+                None => &this.focus,
             };
             window.focus(&to.clone(), cx);
         }));
@@ -262,7 +262,11 @@ impl Goshview {
             commands,
             notices,
             page: Page::Computers,
-            screen: Screen::Choose,
+            tabs: Vec::new(),
+            shown: None,
+            dialing: None,
+            ask_later: None,
+            live: None,
             address,
             token,
             password,
@@ -290,7 +294,7 @@ impl Goshview {
             loop {
                 cx.background_executor().timer(LOOK_EVERY).await;
                 let alive = this.update(cx, |this, cx| {
-                    if matches!(this.screen, Screen::Choose) && this.page == Page::Computers {
+                    if this.shown.is_none() && this.page == Page::Computers {
                         this.look(cx);
                     }
                 });
@@ -329,11 +333,86 @@ impl Goshview {
         }
     }
 
+    /// The session on screen.
     pub fn session(&mut self) -> Option<&mut Session> {
-        match &mut self.screen {
-            Screen::Session(session) => Some(session),
-            _ => None,
+        let shown = self.shown?;
+        self.tab(shown)
+    }
+
+    pub fn tab(&mut self, id: u64) -> Option<&mut Session> {
+        self.tabs.iter_mut().find(|session| session.id == id)
+    }
+
+    pub fn shown(&self) -> Option<u64> {
+        self.shown
+    }
+
+    /// Where what the session `id` is asked to do reports to.
+    pub fn events_for(&self, id: u64) -> Events {
+        Events {
+            attempt: id,
+            sender: self.sender.clone(),
         }
+    }
+
+    pub fn shown_session(&mut self) -> Option<(&mut Session, Events)> {
+        let events = self.events_for(self.shown?);
+        Some((self.session()?, events))
+    }
+
+    fn release_keys(&mut self) {
+        if let Some(session) = self.session() {
+            session.release_keys();
+        }
+    }
+
+    /// Lets only the session on screen play its sound and send every picture.
+    fn attend(&mut self, cx: &mut Context<Self>) {
+        let (shown, sender) = (self.shown, self.sender.clone());
+        for session in &mut self.tabs {
+            let events = Events {
+                attempt: session.id,
+                sender: sender.clone(),
+            };
+            session.set_hidden(shown != Some(session.id), events);
+        }
+        self.share
+            .update(cx, |share, _| share.visible = shown.is_none());
+    }
+
+    /// Puts a session on screen: the keys and the pointer are that host's from
+    /// now on.
+    pub fn show_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab(id).is_none() {
+            return;
+        }
+        if self.shown != Some(id) {
+            // What is held was held for the host left behind.
+            self.release_keys();
+            drop(self.keyboard.poll());
+            self.shown = Some(id);
+            self.attend(cx);
+        }
+        window.focus(&self.session_focus, cx);
+        cx.notify();
+    }
+
+    /// Back to the pages. The sessions carry on in their tabs.
+    pub fn show_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_keys();
+        self.shown = None;
+        self.attend(cx);
+        // Full screen is for watching a session: the pages have no way out of it.
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        self.page = Page::Computers;
+        self.look(cx);
+        self.address.update(cx, |state, cx| state.focus(window, cx));
+        if let Some((origin, wrong)) = self.ask_later.take() {
+            self.ask_password(&origin, wrong, window, cx);
+        }
+        cx.notify();
     }
 
     /// Takes back a token filled in for one host once the address is another's.
@@ -353,7 +432,7 @@ impl Goshview {
 
     /// Connects to what the address field says.
     pub fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.screen, Screen::Choose) {
+        if self.dialing.is_some() || self.shown.is_some() {
             return;
         }
         let typed = self.address.read(cx).value();
@@ -371,6 +450,13 @@ impl Goshview {
         }
         // A password typed for one host is not for another.
         let origin = address.origin();
+        // A second session with a host would end the first: show that one.
+        if let Some(open) = self.tabs.iter().find(|session| session.origin == origin) {
+            let id = open.id;
+            self.problem = None;
+            self.show_tab(id, window, cx);
+            return;
+        }
         if self.asking.as_ref().is_some_and(|asking| *asking != origin) {
             self.stop_asking(window, cx);
         }
@@ -389,7 +475,7 @@ impl Goshview {
         self.attempt += 1;
         self.problem = None;
         self.page = Page::Computers;
-        self.screen = Screen::Dialing(address.host.clone());
+        self.dialing = Some(address.host.clone());
 
         let attempt = self.attempt;
         let system = Arc::clone(&self.system);
@@ -434,7 +520,9 @@ impl Goshview {
     }
 
     fn begin(&mut self, connected: Connected, window: &mut Window, cx: &mut Context<Self>) {
+        let mut origin = String::new();
         if let Some(recent) = self.pending.take() {
+            origin.clone_from(&recent.address);
             if let Some(password) = self.pending_password.take()
                 && connected.host.used_password()
             {
@@ -446,20 +534,35 @@ impl Goshview {
             self.save_config();
         }
         self.stop_asking(window, cx);
-        self.share.update(cx, |share, _| share.visible = false);
-        let session = Session::new(connected, window, cx);
-        self.screen = Screen::Session(Box::new(session));
+        self.dialing = None;
+        let id = self.attempt;
+        let mut session = Session::new(connected, id, origin);
+        // A picture that came while the session was being set up was announced
+        // to nobody.
+        session.take_picture();
+        let name = session.name.clone();
+        self.tabs.push(session);
+        if self.live.is_none() {
+            self.live = Some(session_tasks(window, cx));
+        }
         if self.system.raw_keys() {
             self.keyboard.start(window);
         }
-        // Whatever was typed before now, a token perhaps, is not for the host.
-        drop(self.keyboard.poll());
-        window.focus(&self.session_focus, cx);
+        if self.shown.is_none() {
+            // Whatever was typed before now, a token perhaps, is not for the
+            // host.
+            drop(self.keyboard.poll());
+            self.show_tab(id, window, cx);
+        } else {
+            // Not while the keys are another host's.
+            self.attend(cx);
+            self.tell(Status::Success, format!("Connected to {name}"), cx);
+        }
     }
 
     fn failed(&mut self, failure: Failure, window: &mut Window, cx: &mut Context<Self>) {
         eprintln!("goshview: cannot connect: {}", failure.message);
-        self.screen = Screen::Choose;
+        self.dialing = None;
         self.pending_password = None;
         let asked_by = failure
             .needs_password
@@ -467,12 +570,20 @@ impl Goshview {
             .flatten();
         let Some(origin) = asked_by else {
             self.stop_asking(window, cx);
-            let field = if failure.needs_token {
-                &self.token
+            if self.shown.is_some() {
+                self.tell(
+                    Status::Error,
+                    format!("Cannot connect: {}", failure.message),
+                    cx,
+                );
             } else {
-                &self.address
-            };
-            field.update(cx, |state, cx| state.focus(window, cx));
+                let field = if failure.needs_token {
+                    &self.token
+                } else {
+                    &self.address
+                };
+                field.update(cx, |state, cx| state.focus(window, cx));
+            }
             self.problem = Some(failure.message);
             return;
         };
@@ -483,7 +594,14 @@ impl Goshview {
         self.stop_asking(window, cx);
         self.asking = Some(origin.clone());
         let wrong = failure.wrong_password.then_some(failure.message);
-        self.ask_password(&origin, wrong, window, cx);
+        if self.shown.is_some() {
+            // The field is filled in once the keys are no host's.
+            let told = format!("{origin} asks for a password: open a new tab to give it");
+            self.tell(Status::Warning, told, cx);
+            self.ask_later = Some((origin, wrong));
+        } else {
+            self.ask_password(&origin, wrong, window, cx);
+        }
     }
 
     /// Asks for the password of the host at `origin`.
@@ -581,18 +699,52 @@ impl Goshview {
         }
     }
 
-    /// Leaves the session or gives up connecting.
-    pub fn leave(&mut self, why: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Gives up connecting.
+    pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The answer, when it comes, is to an attempt that is over.
         self.attempt += 1;
-        if let Screen::Session(session) = std::mem::replace(&mut self.screen, Screen::Choose) {
-            session.close(window);
-        }
-        self.page = Page::Computers;
-        self.problem = why;
-        self.share.update(cx, |share, _| share.visible = true);
-        self.look(cx);
+        self.dialing = None;
         self.address.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
+    }
+
+    /// Ends the session `id`. `why` says so where nobody asked for it.
+    pub fn close_tab(
+        &mut self,
+        id: u64,
+        why: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = self.tabs.iter().position(|session| session.id == id) else {
+            return;
+        };
+        let session = self.tabs.remove(place);
+        let name = session.name.clone();
+        session.close(window);
+        if self.tabs.is_empty() {
+            self.live = None;
+        }
+        if self.shown != Some(id) {
+            if let Some(why) = why {
+                self.tell(Status::Warning, format!("{name}: {why}"), cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.shown = None;
+        // Closed by hand, the tab that takes its place is shown, as tabs do.
+        let next = self
+            .tabs
+            .get(place.min(self.tabs.len().saturating_sub(1)))
+            .map(|session| session.id);
+        match next {
+            Some(next) if why.is_none() => self.show_tab(next, window, cx),
+            _ => {
+                self.problem = why;
+                self.show_pages(window, cx);
+            }
+        }
     }
 
     pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -602,10 +754,49 @@ impl Goshview {
     }
 
     pub fn say(&mut self, title: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let notice = Notice::new(goshui::controls::Status::Success, title);
+        self.tell(Status::Success, title, cx);
+    }
+
+    fn tell(&mut self, status: Status, title: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let notice = Notice::new(status, title);
         self.notices.update(cx, |notices, cx| {
             notices.push(notice, cx);
         });
+    }
+
+    /// The open sessions, to go from one to another.
+    pub fn tab_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ids: Vec<u64> = self.tabs.iter().map(|session| session.id).collect();
+        let closing = ids.clone();
+        // On the pages none is chosen.
+        let chosen = ids
+            .iter()
+            .position(|id| Some(*id) == self.shown)
+            .unwrap_or(ids.len());
+        self.tabs
+            .iter()
+            .fold(
+                Tabs::new("sessions")
+                    .label("Open sessions")
+                    .kind(TabKind::Document),
+                |tabs, session| tabs.tab(session.name.clone()).icon(CarbonIcon::Screen),
+            )
+            .selected(chosen)
+            .on_select(
+                cx.processor(move |this: &mut Self, place: usize, window, cx| {
+                    if let Some(id) = ids.get(place) {
+                        this.show_tab(*id, window, cx);
+                    }
+                }),
+            )
+            .on_close(
+                cx.processor(move |this: &mut Self, place: usize, window, cx| {
+                    if let Some(id) = closing.get(place) {
+                        this.close_tab(*id, None, window, cx);
+                    }
+                }),
+            )
+            .into_any_element()
     }
 
     fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -636,6 +827,13 @@ impl Goshview {
             Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
         let status = self.share.read(cx).summary();
+        let tabs = (!self.tabs.is_empty()).then(|| self.tab_strip(cx));
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(tabs)
+            .child(div().flex_1().min_h_0().child(page));
         AppShell::new(&self.shell, NAME)
             .title_bar()
             .navigation(navigation)
@@ -728,12 +926,12 @@ fn commands(cx: &mut Context<Goshview>) -> Entity<Commands> {
 
 impl Render for Goshview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match &mut self.screen {
-            Screen::Session(session) => {
-                session.drop_old_pictures(window);
-                self.session_view(window, cx).into_any_element()
-            }
-            _ => self.frame(window, cx).into_any_element(),
+        for session in &mut self.tabs {
+            session.drop_old_pictures(window);
+        }
+        let content = match self.shown {
+            Some(_) => self.session_view(window, cx).into_any_element(),
+            None => self.frame(window, cx).into_any_element(),
         };
         let carbon = cx.carbon();
         let body = div()

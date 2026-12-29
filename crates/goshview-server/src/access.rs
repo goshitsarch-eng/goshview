@@ -3,7 +3,8 @@
 //! A request is one of three kinds:
 //!
 //! - **Direct**: on the direct network listener (or any request in direct
-//!   mode). Plain HTTP from the local network; the token is the only proof.
+//!   mode). Plain HTTP from the local network; the token is the only proof,
+//!   unless the host was opened to everyone [`nearby`].
 //! - **Local**: on the loopback listener, addressed to `127.0.0.1:<port>`, not
 //!   forwarded, and carrying the key only the user can read.
 //! - **Tailnet**: everything else on the loopback listener. It must come from
@@ -12,7 +13,7 @@
 //!
 //! A host with a password asks Direct and Tailnet requests for it as well.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -35,6 +36,8 @@ pub(crate) struct Caller {
     pub address: IpAddr,
     /// The direct network access that admitted a direct request.
     pub generation: u64,
+    /// Admitted for being nearby alone, to a host that asks for no token.
+    pub tokenless: bool,
 }
 
 /// Turns away requests that are not from anyone, and state changes from web
@@ -99,7 +102,26 @@ pub(crate) fn admit(
         direct,
         address,
         generation: app.direct_generation.load(Ordering::SeqCst),
+        tokenless: false,
     })
+}
+
+/// Whether a request is from the local network and names this host in a way no
+/// web page elsewhere can point at it: by an address, as `localhost` or by a
+/// `.local` name. Without a token, that is what keeps a page on the internet
+/// from driving this computer through a browser here.
+fn nearby(peer: IpAddr, host: &str) -> bool {
+    let local = |ip: Ipv4Addr| ip.is_private() || ip.is_loopback() || ip.is_link_local();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => name,
+        _ => host,
+    };
+    let named = name.parse::<Ipv4Addr>().is_ok_and(local)
+        || name.eq_ignore_ascii_case("localhost")
+        || name.to_ascii_lowercase().ends_with(".local");
+    // The listener is IPv4's. Tailscale's addresses are not local ones: carriers
+    // hand the same range to strangers.
+    named && matches!(peer.to_canonical(), IpAddr::V4(peer) if local(peer))
 }
 
 /// Tailscale's address ranges.
@@ -126,6 +148,18 @@ fn without_cookie(response: Response) -> Response {
 /// The token check of a direct request: its cookie, which every `/api/` request
 /// needs.
 pub(crate) fn check_cookie(app: &App, caller: &mut Caller, head: &Head) -> Result<(), Response> {
+    if head
+        .header("Host")
+        .is_some_and(|host| nearby(caller.address, host))
+    {
+        // Openness and its generation are read together.
+        let direct = lock(&app.direct);
+        if direct.open {
+            caller.generation = app.direct_generation.load(Ordering::SeqCst);
+            caller.tokenless = true;
+            return Ok(());
+        }
+    }
     let mut known = false;
     let mut stale = false;
     if let Some(cookie) = head.cookie(api::AUTH_COOKIE) {
@@ -265,6 +299,37 @@ pub(crate) fn sign_in_password(app: &App, caller: Caller, request: &mut Request<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_is_nearby() {
+        for (peer, host) in [
+            ("192.168.1.9", "192.168.1.5:7444"),
+            ("10.0.0.9", "10.0.0.5"),
+            ("172.20.1.1", "172.20.1.2:8000"),
+            ("169.254.3.4", "169.254.3.5:7444"),
+            ("127.0.0.1", "localhost:7444"),
+            ("192.168.1.9", "Desk.local:7444"),
+            ("::ffff:192.168.1.9", "192.168.1.5:7444"),
+        ] {
+            assert!(nearby(peer.parse().unwrap(), host), "{peer} {host}");
+        }
+        for (peer, host) in [
+            // Strangers, carriers' and Tailscale's addresses among them.
+            ("203.0.113.9", "192.168.1.5:7444"),
+            ("100.64.0.9", "192.168.1.5:7444"),
+            ("172.32.0.1", "192.168.1.5:7444"),
+            ("fe80::1", "192.168.1.5:7444"),
+            // Names that a page elsewhere can point here, and public addresses.
+            ("192.168.1.9", "evil.example:7444"),
+            ("192.168.1.9", "192.168.1.5.evil.example"),
+            ("192.168.1.9", "desk:7444"),
+            ("192.168.1.9", "evil.local.example"),
+            ("192.168.1.9", "203.0.113.5:7444"),
+            ("192.168.1.9", ""),
+        ] {
+            assert!(!nearby(peer.parse().unwrap(), host), "{peer} {host}");
+        }
+    }
 
     #[test]
     fn tailnet_ranges() {

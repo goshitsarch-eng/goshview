@@ -466,7 +466,7 @@ impl Setup {
     /// Turns the direct network listener on, with a known token.
     pub fn direct(mut self) -> Self {
         Settings::new(&self.dir.0)
-            .save_direct(true, 0, "AB01CD")
+            .save_direct(true, 0, "AB01CD", false)
             .unwrap();
         self.config.direct_token = Some("AB01CD".to_owned());
         self

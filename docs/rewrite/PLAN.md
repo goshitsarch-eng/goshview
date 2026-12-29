@@ -141,6 +141,11 @@ Not yet done in the engine:
 
 About GoshUI-GPUI 1.0.0 and GPUI 0.3:
 
+- A GPUI window that was opened full screen does not shrink on leaving it, on
+  Wayland: the compositor names no size and GPUI has none of its own to go back
+  to.
+- A running stream takes 30, 60, 90 or 120 frames a second. Hosts answer OK to
+  anything else and ignore it.
 - GoshUI's menus have the key context `GoshMenu`. A session intercepts every
   keystroke, so it has to stand back while one is open.
 - A `Header` that is a title bar keeps its end controls and cuts its start. On

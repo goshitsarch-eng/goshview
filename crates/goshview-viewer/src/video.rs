@@ -36,6 +36,8 @@ struct Shared {
     newest: Mutex<Option<Picture>>,
     /// A unit was dropped, so the next one that helps is a keyframe.
     broken: AtomicBool,
+    /// Nobody is looking: nothing is decoded.
+    paused: AtomicBool,
 }
 
 /// The decoding thread. It ends when this is dropped.
@@ -64,11 +66,23 @@ impl Video {
 
     /// Queues one access unit. Never blocks.
     pub fn push(&self, unit: AccessUnit) {
+        if self.shared.paused.load(Ordering::Acquire) {
+            return;
+        }
         if matches!(self.units.try_send(unit), Err(TrySendError::Full(_)))
             && !self.shared.broken.swap(true, Ordering::AcqRel)
         {
             (self.notify)(VideoEvent::KeyframeNeeded);
         }
+    }
+
+    /// Stops or resumes decoding. What was dropped meanwhile is built upon by
+    /// what follows, so ask the host for a keyframe on resuming.
+    pub fn set_paused(&self, paused: bool) {
+        if !paused {
+            self.shared.broken.store(true, Ordering::Release);
+        }
+        self.shared.paused.store(paused, Ordering::Release);
     }
 
     /// The newest picture, if there is one not yet taken.

@@ -75,7 +75,7 @@ impl System for Real {
             .ok()
             .and_then(|status| status.direct.as_ref())
             .filter(|direct| direct.enabled)
-            .map(|direct| direct_urls(direct.port, &direct.token))
+            .map(|direct| direct_urls(direct.port, (!direct.open).then_some(&direct.token)))
             .unwrap_or_default();
         Snapshot {
             host,

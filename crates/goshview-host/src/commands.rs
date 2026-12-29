@@ -23,6 +23,8 @@ pub enum DirectAction {
     Off,
     Port(u16),
     Rotate,
+    /// Whether viewers on the local network need no token.
+    Open(bool),
     Status,
     Token,
 }
@@ -62,6 +64,10 @@ fn print_status(status: &api::Status) -> io::Result<()> {
     println!("URL:        {url}");
     if let Some(direct) = &status.direct {
         match direct.enabled {
+            true if direct.open => println!(
+                "Direct:     enabled (port {}), no token asked of the local network",
+                direct.port
+            ),
             true => println!("Direct:     enabled (port {})", direct.port),
             false => println!("Direct:     disabled"),
         }
@@ -153,14 +159,18 @@ pub fn stop() -> io::Result<()> {
     }
 }
 
-fn print_direct(enabled: bool, port: u16, token: &str) {
+fn print_direct(enabled: bool, port: u16, token: &str, open: bool) {
     if !enabled {
         println!("Direct:   disabled");
         return;
     }
     println!("Direct:   enabled (port {port})");
-    for url in direct_urls(port, token) {
+    for url in direct_urls(port, (!open).then_some(token)) {
         println!("URL:      {url}");
+    }
+    if open {
+        println!("Token:    none asked. Anyone on this network who can reach the port");
+        println!("          can see and control this computer, unless a password is set.");
     }
 }
 
@@ -169,31 +179,36 @@ pub fn direct(action: DirectAction) -> io::Result<()> {
         enabled,
         port,
         rotate_token,
+        open: None,
     };
     let request = match action {
         DirectAction::On(port) => Some(change(Some(true), port, false)),
         DirectAction::Off => Some(change(Some(false), None, false)),
         DirectAction::Port(port) => Some(change(None, Some(port), false)),
         DirectAction::Rotate => Some(change(None, None, true)),
+        DirectAction::Open(open) => Some(api::DirectRequest {
+            open: Some(open),
+            ..change(None, None, false)
+        }),
         DirectAction::Status | DirectAction::Token => None,
     };
     let stopped = Trouble::is_absent;
     if let Some(request) = request {
         match local().set_direct(request) {
-            Ok(now) => print_direct(now.enabled, now.port, &now.token),
+            Ok(now) => print_direct(now.enabled, now.port, &now.token, now.open),
             Err(error) if stopped(&error) => {
-                let (enabled, port, token) = save_direct(request)?;
-                print_direct(enabled, port, &token);
+                let (enabled, port, token, open) = save_direct(request)?;
+                print_direct(enabled, port, &token, open);
                 println!("The host is not running; this holds from its next start.");
             }
             Err(error) => return Err(io::Error::other(error)),
         }
         return Ok(());
     }
-    let (enabled, port, token) = match local().status() {
+    let (enabled, port, token, open) = match local().status() {
         Ok(status) => {
             let direct = status.direct.unwrap_or_default();
-            (direct.enabled, direct.port, direct.token)
+            (direct.enabled, direct.port, direct.token, direct.open)
         }
         Err(error) if stopped(&error) => {
             let saved = settings().direct();
@@ -201,6 +216,7 @@ pub fn direct(action: DirectAction) -> io::Result<()> {
                 saved.enabled.unwrap_or(false),
                 saved.port.unwrap_or(api::DEFAULT_DIRECT_PORT),
                 saved.token.unwrap_or_default(),
+                saved.open.unwrap_or(false),
             )
         }
         Err(error) => return Err(io::Error::other(error)),
@@ -214,14 +230,14 @@ pub fn direct(action: DirectAction) -> io::Result<()> {
             Ok(())
         }
         _ => {
-            print_direct(enabled, port, &token);
+            print_direct(enabled, port, &token, open);
             Ok(())
         }
     }
 }
 
 /// What a host that is not running finds when it starts.
-fn save_direct(request: api::DirectRequest) -> io::Result<(bool, u16, String)> {
+fn save_direct(request: api::DirectRequest) -> io::Result<(bool, u16, String, bool)> {
     let settings = settings();
     let saved = settings.direct();
     // As the host decides it when nothing was ever saved.
@@ -239,8 +255,9 @@ fn save_direct(request: api::DirectRequest) -> io::Result<(bool, u16, String)> {
         Some(token) => token,
         None => token::generate()?,
     };
-    settings.save_direct(enabled, port, &token)?;
-    Ok((enabled, port, token))
+    let open = request.open.or(saved.open).unwrap_or(false);
+    settings.save_direct(enabled, port, &token, open)?;
+    Ok((enabled, port, token, open))
 }
 
 /// A new password, typed twice unseen, or the first line of a pipe.

@@ -57,6 +57,10 @@ fn route(app: &Arc<App>, caller: Caller, request: &mut Request<'_>) -> Result<Re
     let method = request.head.method.clone();
     let path = request.head.path.clone();
     match (method.as_str(), path.as_str()) {
+        // Typing at the lock screen takes more than being nearby.
+        ("POST", "/api/unlock") if caller.tokenless => {
+            Err(Error::forbidden("The token is needed for that."))
+        }
         ("POST", "/api/unlock") => Ok(unlock::unlock(app, request)),
         ("GET", "/api/device") => Ok(status::device(app, caller)),
         ("GET", "/api/status") => Ok(status::status(app, caller)),

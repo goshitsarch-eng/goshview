@@ -21,7 +21,7 @@ use goshui::theme::{CarbonText as _, scaled, scaled_px, type_style};
 use goshview_client::discover::Machine;
 use goshview_proto::api;
 
-use crate::app::{Goshview, Screen};
+use crate::app::Goshview;
 use crate::row::Row;
 use crate::share::ago;
 
@@ -113,7 +113,7 @@ impl Goshview {
         let mut parts: Vec<AnyElement> = vec![heading("Computers").into_any_element()];
 
         // Above the list, so that it is seen wherever the click was.
-        if let Screen::Dialing(host) = &self.screen {
+        if let Some(host) = &self.dialing {
             parts.push(
                 div()
                     .flex()
@@ -129,7 +129,7 @@ impl Goshview {
                             .kind(ButtonKind::Ghost)
                             .size(ControlSize::Small)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.leave(None, window, cx);
+                                this.cancel(window, cx);
                             })),
                     )
                     .into_any_element(),
@@ -347,7 +347,7 @@ impl Goshview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.screen, Screen::Choose) {
+        if self.dialing.is_some() {
             return;
         }
         self.address
@@ -377,7 +377,7 @@ impl Goshview {
                 .child(div().w_full().child(Field::text("Token", &self.token)))
                 .child(
                     Button::new("connect", "Connect")
-                        .disabled(!matches!(self.screen, Screen::Choose))
+                        .disabled(self.dialing.is_some())
                         .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
                 ),
         )

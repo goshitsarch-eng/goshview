@@ -589,6 +589,9 @@ pub struct DirectStatus {
     pub enabled: bool,
     pub port: u16,
     pub token: String,
+    /// Viewers on the local network need no token.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
     /// Why the listener is not running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -600,6 +603,7 @@ impl std::fmt::Debug for DirectStatus {
             .debug_struct("DirectStatus")
             .field("enabled", &self.enabled)
             .field("port", &self.port)
+            .field("open", &self.open)
             .field("error", &self.error)
             .finish_non_exhaustive()
     }
@@ -617,6 +621,9 @@ pub struct DirectRequest {
     /// Replace the token, which signs out every direct network viewer.
     #[serde(default, alias = "rotate")]
     pub rotate_token: bool,
+    /// Let viewers on the local network in without the token, or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
 }
 
 /// A host found on the tailnet.

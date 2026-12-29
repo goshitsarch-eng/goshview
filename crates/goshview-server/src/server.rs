@@ -67,6 +67,8 @@ pub(crate) struct Direct {
     pub port: u16,
     pub listener: Option<Listener>,
     pub error: Option<String>,
+    /// Viewers on the local network need no token.
+    pub open: bool,
 }
 
 /// A change asked of the direct network listener.
@@ -74,6 +76,7 @@ pub(crate) struct DirectChange {
     pub enabled: Option<bool>,
     pub port: Option<u16>,
     pub rotate: bool,
+    pub open: Option<bool>,
 }
 
 pub(crate) struct App {
@@ -135,8 +138,12 @@ impl App {
     /// Where viewers reach the host.
     pub fn url(&self) -> String {
         if self.config.direct_mode {
-            let token = lock(&self.direct).token.clone();
-            return share_url(self.config.direct_bind, self.port, &token);
+            let (token, open) = {
+                let direct = lock(&self.direct);
+                (direct.token.clone(), direct.open)
+            };
+            let token = (!open).then_some(token.as_str());
+            return share_url(self.config.direct_bind, self.port, token);
         }
         lock(&self.network).url.clone()
     }
@@ -233,6 +240,7 @@ impl App {
             enabled: main || direct.listener.is_some(),
             port: if main { self.port } else { direct.port },
             token: direct.token.clone(),
+            open: direct.open,
             error: direct.error.clone(),
         }
     }
@@ -249,10 +257,16 @@ impl App {
             return Err(Error::new(503, "Host shutting down"));
         }
         let main = self.config.direct_mode;
-        let (was_enabled, previous_port, mut token) = {
+        let (was_enabled, previous_port, mut token, was_open) = {
             let direct = lock(&self.direct);
-            (direct.listener.is_some(), direct.port, direct.token.clone())
+            (
+                direct.listener.is_some(),
+                direct.port,
+                direct.token.clone(),
+                direct.open,
+            )
         };
+        let open = change.open.unwrap_or(was_open);
         if change.rotate {
             token = token::generate()
                 .map_err(|_| Error::internal("Failed to generate Direct Network token."))?;
@@ -276,13 +290,16 @@ impl App {
         }
         if !main {
             self.settings
-                .save_direct(enabled, port, &token)
+                .save_direct(enabled, port, &token, open)
                 .map_err(|_| Error::internal("Failed to persist Direct Network settings."))?;
         }
-        let revoke = change.rotate || port_changed || change.enabled == Some(false);
+        // Those who came in without a token go when one is needed again.
+        let revoke =
+            change.rotate || port_changed || change.enabled == Some(false) || was_open && !open;
         let replaced = {
             let mut direct = lock(&self.direct);
             direct.token = token;
+            direct.open = open;
             if revoke {
                 self.direct_generation.fetch_add(1, Ordering::SeqCst);
             }
@@ -404,8 +421,9 @@ impl App {
     }
 }
 
-/// The address to type or paste into a viewer for the direct network.
-fn share_url(bind: Ipv4Addr, port: u16, token: &str) -> String {
+/// The address to type or paste into a viewer for the direct network. An open
+/// host has no token in it.
+fn share_url(bind: Ipv4Addr, port: u16, token: Option<&str>) -> String {
     // A listener bound to one address is reachable at no other.
     let address = if bind.is_unspecified() {
         lan_addresses()
@@ -415,11 +433,18 @@ fn share_url(bind: Ipv4Addr, port: u16, token: &str) -> String {
     } else {
         bind
     };
-    format!("http://{address}:{port}/t/{token}")
+    direct_url(address, port, token)
+}
+
+fn direct_url(address: Ipv4Addr, port: u16, token: Option<&str>) -> String {
+    match token {
+        Some(token) => format!("http://{address}:{port}/t/{token}"),
+        None => format!("http://{address}:{port}"),
+    }
 }
 
 /// The addresses a viewer on the local network could type, best first.
-pub fn direct_urls(port: u16, token: &str) -> Vec<String> {
+pub fn direct_urls(port: u16, token: Option<&str>) -> Vec<String> {
     let mut addresses = lan_addresses();
     // Tunnels and containers after the local network.
     addresses.sort_by_key(|address| !address.is_private());
@@ -428,7 +453,7 @@ pub fn direct_urls(port: u16, token: &str) -> Vec<String> {
     }
     addresses
         .into_iter()
-        .map(|address| format!("http://{address}:{port}/t/{token}"))
+        .map(|address| direct_url(address, port, token))
         .collect()
 }
 
@@ -535,6 +560,11 @@ impl Server {
             Some(token) => token,
             None => token::generate()?,
         };
+        // Direct mode takes it from the command line alone.
+        let direct_open = match direct_mode {
+            true => config.direct_open,
+            false => saved.open.unwrap_or(false),
+        };
 
         let bind = match direct_mode {
             true => config.direct_bind,
@@ -588,6 +618,7 @@ impl Server {
                 port: direct_port,
                 listener: None,
                 error: None,
+                open: direct_open,
             }),
             direct_generation: AtomicU64::new(0),
             direct_listening: AtomicBool::new(false),
@@ -634,7 +665,9 @@ impl Server {
                     direct.listener = Some(listener);
                     app.direct_listening.store(true, Ordering::SeqCst);
                     if generated {
-                        let saved = app.settings.save_direct(true, direct.port, &direct.token);
+                        let saved =
+                            app.settings
+                                .save_direct(true, direct.port, &direct.token, direct.open);
                         if let Err(error) = saved {
                             eprintln!("[settings] cannot save the direct network token: {error}");
                         }
@@ -779,6 +812,7 @@ impl ServerHandle {
             enabled: request.enabled,
             port,
             rotate: request.rotate_token,
+            open: request.open,
         };
         app.change_direct(change, None)
     }

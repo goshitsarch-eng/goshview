@@ -50,8 +50,9 @@ answer, and can wake sleeping ones.
 
 The same window shares this computer, as TailRemote's does: start and stop the
 host, start it at login, copy its address or scan it as a QR code, share on the
-local network with a token, set a password, and see who is connected. Making a
-new token and removing a password ask first.
+local network with a token or [without one](#by-ip-address-without-tailscale),
+set a password, and see who is connected. Making a new token and removing a
+password ask first.
 
 ### Appearance and keyboard
 
@@ -68,9 +69,22 @@ and are remembered, as is the window's size.
 | Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual size |
 | Ctrl+Q | Quit |
 
-**While viewing, every key goes to the other computer**, those above too.
-Ctrl+Alt+Shift+Q disconnects and Ctrl+Alt+Shift+F switches full screen. While a
-menu of the window is open, the keys work the menu.
+**While viewing, every key goes to the other computer**, those above too, except
+these. While a menu of the window is open, the keys work the menu.
+
+| Keys while viewing | What they do |
+| :--- | :--- |
+| Ctrl+Alt+Shift+Q | Disconnect, closing this tab |
+| Ctrl+Alt+Shift+F | Switch full screen |
+| Ctrl+Alt+Shift+T | A new tab: pick another computer |
+| Ctrl+Alt+Shift+N, Ctrl+Alt+Shift+P | Next tab, previous tab |
+
+### Tabs
+
+Several computers can be open at once. The **+** in a session's header goes back
+to the list to pick another, and each open one gets a tab. Keys and the pointer
+go only to the computer on screen. One in a hidden tab is not heard and not
+decoded, and its host is asked for 30 pictures a second instead of 60.
 
 What has been tried so far:
 
@@ -216,6 +230,9 @@ CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release
 GoshUI-GPUI's licence grants nobody the right to redistribute it, so **do not
 hand out a built `goshview`** until it has a licence compatible with the AGPL.
 
+On Linux, `sh packaging/linux/install.sh` then installs both programs for your
+user, in `~/.local/bin`, with the menu entry and icon.
+
 Running it needs:
 
 - `libopenh264` (Fedora's `openh264`; the `noopenh264` stand-in does not work)
@@ -249,6 +266,7 @@ user service `goshview-host.service`. The same can be done in a terminal:
 ```sh
 goshview-host start | stop | status
 goshview-host direct on [--port N] | off | rotate-token | port N | status | token
+goshview-host direct no-token | need-token
 goshview-host password set | clear
 goshview-host wake NAME|MAC [--broadcast ADDRESS]
 goshview-host settings                    # open the window
@@ -281,6 +299,25 @@ The viewer asks for the password the first time and remembers it. It sends one
 only to a host that asks, so it connects to TailRemote hosts as before. TailRemote
 hosts cannot be given a password this way, and TailRemote's own viewers cannot
 give one.
+
+### By IP address, without Tailscale
+
+With direct network mode on, a viewer on the same network connects with the
+address the host shows, such as `http://192.168.1.5:7444/t/TOKEN`. To connect by
+typing just `192.168.1.5`, turn on **Connect without a token** (Share this
+computer, LAN / VPN), or run `goshview-host direct no-token`.
+
+It is off until you turn it on. While it is on:
+
+- **anyone on that network can see and control the computer** unless you set a
+  [password](#password). Do not forward the port from your router;
+- only private network addresses are let in, and only if they name the computer
+  by IP address, `localhost` or a `.local` name, so that a web page elsewhere
+  cannot reach it through your browser;
+- they cannot change the sharing settings or unlock the screen;
+- the traffic is not encrypted, as in all of direct mode.
+
+This is for `goshview-host`. TailRemote hosts always need their token.
 
 ## Configuration
 

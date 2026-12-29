@@ -519,3 +519,116 @@ fn the_local_key_lives_as_long_as_the_server() {
     server.unwrap().stop();
     assert_eq!(Settings::new(&dir.0).local_key(), None);
 }
+
+/// A host opened to its local network, which asks no token of those on it.
+fn opened(setup: Setup) -> Setup {
+    let setup = setup.direct();
+    Settings::new(&setup.dir.0)
+        .save_direct(true, 0, "AB01CD", true)
+        .unwrap();
+    setup
+}
+
+#[test]
+fn an_open_host_lets_the_local_network_view_and_nothing_more() {
+    let host = opened(setup()).start();
+    let status = host.stranger("GET", "/api/status").send();
+    assert_eq!(status.status, 200, "{}", status.text());
+    // Not the token, which would outlast the openness.
+    assert!(!status.text().contains("AB01CD"), "{}", status.text());
+    let offered = host.stranger("POST", "/api/offer").json(offer()).send();
+    assert_eq!(offered.status, 200, "{}", offered.text());
+    // Changing the sharing and typing at the lock screen are more than that,
+    // whatever cookie comes with them.
+    for (path, body) in [
+        ("/api/direct", json!({"rotate": true})),
+        ("/api/direct", json!({"open": false})),
+        ("/api/unlock", json!({"password": "x"})),
+    ] {
+        for call in [host.stranger("POST", path), host.direct("POST", path)] {
+            assert_eq!(call.json(body.clone()).send().status, 403, "{path}");
+        }
+    }
+    assert_eq!(host.token(), "AB01CD");
+}
+
+#[test]
+fn an_open_host_is_still_shut_to_web_pages() {
+    let host = opened(setup()).start();
+    // A name that a page elsewhere has pointed at this address.
+    host.stranger("GET", "/api/status")
+        .replace("Host", "evil.example:7444")
+        .send()
+        .assert(401, AUTH_REQUIRED);
+    // A page of another origin, posting to the address itself.
+    let posted = host
+        .stranger("POST", "/api/offer")
+        .header("Origin", "http://evil.example")
+        .json(offer())
+        .send();
+    assert_eq!(posted.status, 403);
+    assert!(host.backend.offers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_open_host_still_asks_for_its_password() {
+    let setup = opened(setup());
+    Settings::new(&setup.dir.0).set_password(PASSWORD).unwrap();
+    let host = setup.start();
+    let refused = host.stranger("GET", "/api/status").send();
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.json()["code"], api::error_code::PASSWORD_REQUIRED);
+    let offered = host.stranger("POST", "/api/offer").json(offer()).send();
+    assert_eq!(offered.status, 401);
+    assert!(host.backend.offers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_host_itself_opens_and_closing_drops_who_came_in() {
+    let host = setup().direct().start();
+    // Not even a viewer with the token may open it to everyone.
+    host.direct("POST", "/api/direct")
+        .json(json!({"open": true}))
+        .send()
+        .assert(403, "Local access required.");
+    host.stranger("GET", "/api/status")
+        .send()
+        .assert(401, AUTH_REQUIRED);
+
+    let open = |open| {
+        host.server()
+            .handle()
+            .set_direct(api::DirectRequest {
+                open: Some(open),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    assert!(open(true).open);
+    assert_eq!(Settings::new(&host.dir.0).direct().open, Some(true));
+    let offered = host.stranger("POST", "/api/offer").json(offer()).send();
+    assert_eq!(offered.status, 200, "{}", offered.text());
+
+    assert!(!open(false).open);
+    assert_eq!(Settings::new(&host.dir.0).direct().open, None);
+    assert_eq!(
+        *host.backend.session(0).closed.lock().unwrap(),
+        [CloseReason::Revoked]
+    );
+    host.stranger("GET", "/api/status")
+        .send()
+        .assert(401, AUTH_REQUIRED);
+}
+
+#[test]
+fn an_open_direct_mode_prints_an_address_without_a_token() {
+    let mut setup = setup();
+    setup.config.direct_mode = true;
+    setup.config.direct_open = true;
+    let host = setup.start();
+    let url = host.server().url();
+    assert_eq!(url, format!("http://127.0.0.1:{}", host.port()));
+    let status = host.stranger("GET", "/api/status").send();
+    assert_eq!(status.status, 200, "{}", status.text());
+    assert!(!status.text().contains(&host.token()));
+}

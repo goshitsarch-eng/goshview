@@ -20,11 +20,12 @@ use goshview_client::Host;
 use goshview_client::discover::{Machine, Machines, Unavailable};
 use goshview_proto::api;
 use goshview_proto::input::ViewerMessage;
+use goshview_rtc::session::ViewerEvent;
 use goshview_server::local::Trouble;
 
-use crate::app::{Goshview, Page, Screen, Setup};
+use crate::app::{Goshview, Page, Setup};
 use crate::config::{Config, Recent};
-use crate::connect::{Connected, Dial, Failure};
+use crate::connect::{Connected, Dial, Event, Failure};
 use crate::preferences::{self, Preferences};
 use crate::share::Tab;
 use crate::sound::Sound;
@@ -132,13 +133,16 @@ impl System for Fake {
             primary,
             ..Default::default()
         };
+        // Hosts are told apart by name, as their tabs are.
+        let name = request.address.host.split('.').next().unwrap_or_default();
+        let name = name.to_owned();
         Ok(Box::new(Connected {
             host: Arc::new(Host::new(request.address)),
             call: None,
             video: Video::start(|_| {}).expect("a thread"),
             sound: Sound::default(),
             has_audio: false,
-            name: "den".into(),
+            name,
             displays: vec![display("1", "Left", true), display("2", "Right", false)],
             display_id: "1".into(),
         }))
@@ -237,7 +241,7 @@ fn fields(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> (String, Strin
 }
 
 fn in_session(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> bool {
-    view.read_with(cx, |view, _| matches!(view.screen, Screen::Session(_)))
+    view.read_with(cx, |view, _| view.shown().is_some())
 }
 
 fn page(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> Page {
@@ -275,6 +279,7 @@ fn sharing(password: bool) -> Snapshot {
                 enabled: true,
                 port: 7444,
                 token: "TOKEN1".into(),
+                open: false,
                 error: None,
             }),
             ..Default::default()
@@ -353,7 +358,7 @@ fn a_machine_found_connects_when_pressed(cx: &mut TestAppContext) {
     assert_eq!(fake.dialed()[0].origin, "https://den.example.ts.net:7443");
     view.read_with(cx, |view, _| {
         assert_eq!(view.problem.as_deref(), Some("The host did not answer"));
-        assert!(matches!(view.screen, Screen::Choose));
+        assert!(view.tabs.is_empty() && view.dialing.is_none());
     });
 
     click(cx, "Connect to den");
@@ -709,4 +714,278 @@ fn a_machine_is_reached_and_pressed_without_the_mouse(cx: &mut TestAppContext) {
     }
     press(cx, "enter");
     assert!(in_session(cx, &view));
+}
+
+/// What the tabs on screen are called, and which the window shows.
+fn tabs(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> (Vec<String>, Option<String>) {
+    view.read_with(cx, |view, _| {
+        let names = view.tabs.iter().map(|session| session.name.clone());
+        let shown = view
+            .tabs
+            .iter()
+            .find(|session| Some(session.id) == view.shown());
+        (names.collect(), shown.map(|session| session.name.clone()))
+    })
+}
+
+fn click_tab(cx: &mut VisualTestContext, name: &str) {
+    let middle = cx.update(|window, _| {
+        window
+            .find_all_by_role(Role::Tab)
+            .iter()
+            .find(|tab| tab.label() == Some(name))
+            .unwrap_or_else(|| panic!("no tab {name}"))
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(middle, Modifiers::none());
+    settle(cx);
+}
+
+/// Types an address on the Computers page and presses Enter.
+fn connect_to(cx: &mut VisualTestContext, view: &Entity<Goshview>, address: &str) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.address.update(cx, |state, cx| {
+                state.set_value(address.to_owned(), window, cx);
+                state.focus(window, cx);
+            });
+        });
+    });
+    settle(cx);
+    press(cx, "enter");
+}
+
+/// The keys the session on screen holds down on its host, lifting them.
+fn held(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> usize {
+    view.update(cx, |view, _| {
+        view.session().expect("in a session").held.release().len()
+    })
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// A window with a session with `one` and, shown, one with `two`.
+fn two_tabs<'a>(
+    cx: &'a mut TestAppContext,
+    fake: &Arc<Fake>,
+    folder: &Folder,
+) -> (Entity<Goshview>, &'a mut VisualTestContext) {
+    let (view, cx) = open(cx, fake, folder, Some("http://one.example:7444"));
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    click(cx, "New tab");
+    assert!(!in_session(cx, &view));
+    connect_to(cx, &view, "http://two.example:7444");
+    assert_eq!(
+        tabs(cx, &view),
+        (names(&["one", "two"]), Some("two".into()))
+    );
+    (view, cx)
+}
+
+#[goshui::kit::test]
+fn the_keys_go_to_the_tab_on_screen_and_no_other(cx: &mut TestAppContext) {
+    let folder = Folder::new("tabs");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+
+    cx.simulate_keystrokes("a");
+    cx.simulate_keystrokes("ctrl-alt-shift-p");
+    settle(cx);
+    assert_eq!(tabs(cx, &view).1, Some("one".into()));
+    // What was held on the other host was let go when it left the screen.
+    let still = view.update(cx, |view, _| view.tabs[1].held.release().len());
+    assert_eq!((held(cx, &view), still), (0, 0));
+    cx.simulate_keystrokes("b");
+    assert_eq!(held(cx, &view), 1);
+
+    // By the mouse, and the keys come along.
+    click_tab(cx, "two");
+    assert_eq!(tabs(cx, &view).1, Some("two".into()));
+    cx.simulate_keystrokes("c");
+    assert_eq!(held(cx, &view), 1);
+    cx.simulate_keystrokes("ctrl-alt-shift-n");
+    settle(cx);
+    assert_eq!(tabs(cx, &view).1, Some("one".into()));
+
+    // To the pages and back, by keys alone.
+    cx.simulate_keystrokes("ctrl-alt-shift-t");
+    settle(cx);
+    assert_eq!(tabs(cx, &view), (names(&["one", "two"]), None));
+    cx.simulate_keystrokes("ctrl-alt-shift-n");
+    settle(cx);
+    assert_eq!(tabs(cx, &view).1, Some("one".into()));
+}
+
+#[goshui::kit::test]
+fn closing_a_tab_shows_its_neighbour_and_the_last_the_pages(cx: &mut TestAppContext) {
+    let folder = Folder::new("closing");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+    click(cx, "Disconnect");
+    assert_eq!(tabs(cx, &view), (names(&["one"]), Some("one".into())));
+    cx.simulate_keystrokes("ctrl-alt-shift-q");
+    settle(cx);
+    assert_eq!(tabs(cx, &view), (Vec::new(), None));
+}
+
+#[goshui::kit::test]
+fn a_host_already_open_is_shown_rather_than_dialed_again(cx: &mut TestAppContext) {
+    let folder = Folder::new("again");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+    cx.simulate_keystrokes("ctrl-alt-shift-t");
+    settle(cx);
+    connect_to(cx, &view, "http://one.example:7444");
+    assert_eq!(
+        tabs(cx, &view),
+        (names(&["one", "two"]), Some("one".into()))
+    );
+    assert_eq!(fake.dialed().len(), 2);
+}
+
+#[goshui::kit::test]
+fn a_hidden_session_that_ends_leaves_the_one_on_screen(cx: &mut TestAppContext) {
+    let folder = Folder::new("hidden-ends");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = two_tabs(cx, &fake, &folder);
+    let hidden = view.read_with(cx, |view, _| view.tabs[0].id);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let ended = Event::Rtc(ViewerEvent::Disconnected);
+            this.session_event(hidden, ended, window, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(tabs(cx, &view), (names(&["two"]), Some("two".into())));
+}
+
+#[goshui::kit::test]
+fn a_password_asked_for_behind_a_session_waits_for_the_pages(cx: &mut TestAppContext) {
+    let folder = Folder::new("password-behind");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://one.example:7444"));
+    cx.simulate_keystrokes("ctrl-alt-shift-t");
+    settle(cx);
+    fake.refusals.lock().unwrap().push_back(Failure {
+        needs_password: true,
+        ..Failure::default()
+    });
+    // Back in the first session before the second host has answered.
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.address.update(cx, |state, cx| {
+                state.set_value("http://two.example:7444", window, cx);
+            });
+            this.connect(window, cx);
+            let first = this.tabs[0].id;
+            this.show_tab(first, window, cx);
+        });
+    });
+    settle(cx);
+    assert!(!dialog_is_open(cx), "a dialog would take the host's keys");
+    cx.simulate_keystrokes("a");
+    assert_eq!(held(cx, &view), 1);
+    cx.simulate_keystrokes("ctrl-alt-shift-t");
+    settle(cx);
+    assert!(dialog_is_open(cx));
+}
+
+#[goshui::kit::test]
+fn no_session_on_screen_means_no_full_screen(cx: &mut TestAppContext) {
+    let folder = Folder::new("full-screen");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://one.example:7444"));
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let full = |cx: &mut VisualTestContext| cx.update(|window, _| window.is_fullscreen());
+
+    // Left with the header's button, which says so.
+    click(cx, "Full screen");
+    assert!(full(cx));
+    click(cx, "Leave full screen");
+    assert!(!full(cx));
+
+    // Ended by hand, and ended by the host.
+    for by_the_host in [false, true] {
+        if by_the_host {
+            connect_to(cx, &view, "http://one.example:7444");
+        }
+        cx.simulate_keystrokes("ctrl-alt-shift-f");
+        settle(cx);
+        assert!(full(cx));
+        if by_the_host {
+            let id = view.read_with(cx, |view, _| view.tabs[0].id);
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    let ended = Event::Rtc(ViewerEvent::Disconnected);
+                    this.session_event(id, ended, window, cx);
+                });
+            });
+            settle(cx);
+        } else {
+            click(cx, "Disconnect");
+        }
+        assert!(!in_session(cx, &view));
+        assert!(!full(cx), "stuck in full screen");
+    }
+}
+
+#[goshui::kit::test]
+fn going_without_a_token_is_a_switch_that_says_what_it_does(cx: &mut TestAppContext) {
+    let folder = Folder::new("open");
+    let fake = Arc::new(Fake::default());
+    *fake.snapshot.lock().unwrap() = Some(sharing(false));
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes("secondary-2");
+    settle(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.share.update(cx, |share, cx| {
+                share.tab = Tab::Direct;
+                cx.notify();
+            });
+            window.refresh();
+        });
+    });
+    settle(cx);
+    // What a screen reader is told, messages included.
+    let said = |cx: &mut VisualTestContext, words: &str| {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+            window
+                .debug_a11y_tree_json()
+                .expect("asked for")
+                .contains(words)
+        })
+    };
+    const EXPOSED: &str = "Anyone on this network can control this computer";
+    assert!(!said(cx, EXPOSED));
+    click(cx, "Connect without a token");
+    assert!(
+        fake.done()
+            .iter()
+            .any(|what| what.contains("open: Some(true)")),
+        "{:?}",
+        fake.done()
+    );
+
+    // The host says it is open: the window says what that means, and there is
+    // no token to replace.
+    for password in [false, true] {
+        let mut snapshot = sharing(password);
+        let status = snapshot.host.as_mut().expect("a host");
+        status.direct.as_mut().expect("shared directly").open = true;
+        *fake.snapshot.lock().unwrap() = Some(snapshot);
+        cx.executor().advance_clock(Duration::from_secs(4));
+        settle(cx);
+        assert_eq!(said(cx, EXPOSED), !password);
+        assert_eq!(said(cx, "No token is asked"), password);
+        assert!(cx.update(|window, _| window.try_find_by_label("New token").is_none()));
+    }
 }
