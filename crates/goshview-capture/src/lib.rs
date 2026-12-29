@@ -5,9 +5,9 @@
 //! `wlr-screencopy`, delivering frames through
 //! [`ScreenCapture`](goshview_media::ScreenCapture).
 //!
-//! Capture through xdg-desktop-portal and PipeWire, for desktops without
-//! `wlr-screencopy`, is not written yet. It belongs in a `portal` module next
-//! to [`wlr`], started from the same [`CaptureOptions`].
+//! Desktops without `wlr-screencopy` (KDE Plasma, GNOME) are captured by the
+//! `goshview-portal` crate, started from the same [`CaptureOptions`].
+//! [`protocols`] says which of the two a Wayland session needs.
 
 // Declared for every platform; only Linux has capture so far.
 #[cfg(not(target_os = "linux"))]
@@ -20,12 +20,18 @@ mod error;
 #[cfg(target_os = "linux")]
 mod outputs;
 #[cfg(target_os = "linux")]
+pub mod pacing;
+#[cfg(target_os = "linux")]
+mod protocols;
+#[cfg(target_os = "linux")]
 pub mod wlr;
 
 #[cfg(target_os = "linux")]
 pub use compositor::{Compositor, CompositorKind, HYPRLAND_HEADLESS_NAME, HeadlessOutput};
 #[cfg(target_os = "linux")]
 pub use error::Error;
+#[cfg(target_os = "linux")]
+pub use protocols::{Protocols, protocols};
 
 /// What to capture, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]

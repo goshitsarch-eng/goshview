@@ -48,12 +48,17 @@ tree as the reference until the Rust replacement for it is proven.
 
 - Stage 3: a viewer can connect to `goshview-host` on sway and see, control
   and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`).
+  On KDE Plasma and GNOME, `goshview-portal` captures through the ScreenCast
+  portal and PipeWire and controls through the RemoteDesktop portal. Capture is
+  tested with xdg-desktop-portal-wlr, input only against a fake portal and EIS
+  server: neither has run on a real KDE or GNOME session.
 
 Not yet done in the Linux host, compared with the C:
 
-- KDE and GNOME. Capture and input use wlroots protocols; the desktop portals
-  and PipeWire capture are not ported. Hyprland is only tested against a
-  stand-in `hyprctl`.
+- KDE and GNOME: virtual displays through the portal, the clipboard (GNOME
+  offers no data-control protocol, so it needs the Clipboard portal), DMA-BUF
+  and HDR capture, and matching the viewer's cursor to the pointer's shape.
+  Hyprland is only tested against a stand-in `hyprctl`.
 - Audio.
 - Hardware encoding (VA-API, NVENC), H.265, HDR and DMA-BUF capture.
 - File transfer, drag and drop, and sending the host's clipboard to viewers.
@@ -86,7 +91,10 @@ Checked with a throwaway GPUI 0.3 program in the headless compositor:
 ## Testing limits
 
 Capture and input tests run inside `tools/headless.sh`, a private compositor,
-so they cannot reach the desktop of the person running them.
+so they cannot reach the desktop of the person running them. The portal tests
+also need xdg-desktop-portal, xdg-desktop-portal-wlr, swaybg and gdbus; they
+start their own copies on the private bus. Building needs the PipeWire headers
+and libclang.
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified

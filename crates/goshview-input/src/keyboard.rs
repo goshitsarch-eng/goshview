@@ -508,50 +508,55 @@ impl Keyboard {
         }
     }
 
-    /// The simplest way to type `c` in one layout: not on the keypad, with the
-    /// fewest modifiers, at the lowest level.
+    /// The simplest way to type `c` in one layout.
     fn lookup_in_group(&self, c: char, group: u32) -> Option<CharKey> {
-        let keymap = &self.keymap;
-        let unwanted = [
-            xkb::MOD_NAME_CTRL,
-            xkb::MOD_NAME_ALT,
-            xkb::MOD_NAME_LOGO,
-            xkb::MOD_NAME_CAPS,
-            xkb::MOD_NAME_NUM,
-        ]
-        .iter()
-        .fold(0, |all, name| all | mask(keymap, name));
-        let first = keymap.min_keycode().raw().max(8);
-        let last = keymap.max_keycode().raw().min(255 + 8);
-        let mut best: Option<(u32, CharKey)> = None;
-        for keycode in first..=last {
-            let key = keycode - 8;
-            let keycode = xkb::Keycode::new(keycode);
-            for level in 0..keymap.num_levels_for_key(keycode, group).min(8) {
-                let &[keysym] = keymap.key_get_syms_by_level(keycode, group, level) else {
-                    continue;
-                };
-                if xkb::keysym_to_utf32(keysym) != u32::from(c) {
-                    continue;
-                }
-                let mut masks = [0; 8];
-                let count = keymap.key_get_mods_for_level(keycode, group, level, &mut masks);
-                let Some(mods) = masks[..count.min(masks.len())]
-                    .iter()
-                    .copied()
-                    .filter(|mods| mods & unwanted == 0)
-                    .min_by_key(|mods| mods.count_ones())
-                else {
-                    continue;
-                };
-                let score = u32::from(is_keypad(key)) * 1000 + mods.count_ones() * 10 + level;
-                if best.is_none_or(|(lowest, _)| score < lowest) {
-                    best = Some((score, CharKey { key, mods, group }));
-                }
+        find_key(&self.keymap, c, group).map(|(key, mods)| CharKey { key, mods, group })
+    }
+}
+
+/// The simplest way to type `c` in one layout of `keymap`: the evdev key code
+/// and the modifier mask to hold, preferring keys off the keypad, then fewer
+/// modifiers, then lower levels. `None` if the layout cannot type it.
+pub fn find_key(keymap: &xkb::Keymap, c: char, group: u32) -> Option<(u32, u32)> {
+    let unwanted = [
+        xkb::MOD_NAME_CTRL,
+        xkb::MOD_NAME_ALT,
+        xkb::MOD_NAME_LOGO,
+        xkb::MOD_NAME_CAPS,
+        xkb::MOD_NAME_NUM,
+    ]
+    .iter()
+    .fold(0, |all, name| all | mask(keymap, name));
+    let first = keymap.min_keycode().raw().max(8);
+    let last = keymap.max_keycode().raw().min(255 + 8);
+    let mut best: Option<(u32, (u32, u32))> = None;
+    for keycode in first..=last {
+        let key = keycode - 8;
+        let keycode = xkb::Keycode::new(keycode);
+        for level in 0..keymap.num_levels_for_key(keycode, group).min(8) {
+            let &[keysym] = keymap.key_get_syms_by_level(keycode, group, level) else {
+                continue;
+            };
+            if xkb::keysym_to_utf32(keysym) != u32::from(c) {
+                continue;
+            }
+            let mut masks = [0; 8];
+            let count = keymap.key_get_mods_for_level(keycode, group, level, &mut masks);
+            let Some(mods) = masks[..count.min(masks.len())]
+                .iter()
+                .copied()
+                .filter(|mods| mods & unwanted == 0)
+                .min_by_key(|mods| mods.count_ones())
+            else {
+                continue;
+            };
+            let score = u32::from(is_keypad(key)) * 1000 + mods.count_ones() * 10 + level;
+            if best.is_none_or(|(lowest, _)| score < lowest) {
+                best = Some((score, (key, mods)));
             }
         }
-        best.map(|(_, target)| target)
     }
+    best.map(|(_, target)| target)
 }
 
 #[cfg(test)]

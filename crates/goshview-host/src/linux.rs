@@ -1,19 +1,25 @@
-//! Sharing a Linux desktop on a wlroots compositor (sway, Hyprland).
+//! Sharing a Linux desktop.
+//!
+//! On a wlroots compositor (sway, Hyprland) the host captures and injects
+//! through Wayland protocols. Elsewhere (KDE Plasma, GNOME), where
+//! `wlr-screencopy` is missing, it goes through the desktop portal: see
+//! [`goshview_portal`].
 
 use std::os::unix::fs::MetadataExt;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use goshview_capture::wlr::WlrCapture;
-use goshview_capture::{CaptureOptions, Compositor};
+use goshview_capture::{CaptureOptions, Compositor, Protocols};
 use goshview_codec::Encoder;
 use goshview_input::{Clipboard, Contents, WaylandInput};
 use goshview_media::{BoxError, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
+use goshview_portal::{Portal, PortalConfig, PortalInput};
 use goshview_proto::api;
 use goshview_server::Error;
 use goshview_server::backend::{ClipboardWrite, VirtualDisplaySize};
 
 use crate::backend::Desktop;
-use crate::pipeline::{CaptureRequest, Injector, Media};
+use crate::pipeline::{CaptureRequest, Injector, Make, MakeCapture, Media};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -21,6 +27,39 @@ const TEXT: &str = "text/plain;charset=utf-8";
 pub struct LinuxDesktop {
     compositor: OnceLock<Compositor>,
     clipboard: Mutex<Option<std::sync::Arc<Clipboard>>>,
+    /// Use the portal whatever the compositor offers, configured like this.
+    portal: Option<PortalConfig>,
+    sharing: OnceLock<Sharing>,
+}
+
+/// Which way a desktop is to be shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Wlroots,
+    Portal { wlr_input: bool },
+}
+
+/// The portal where the screen cannot be copied through wlroots, or where it is
+/// `forced`. `None` while there is no compositor to ask.
+fn choose(found: Option<Protocols>, forced: bool) -> Option<Backend> {
+    let wlr_input = found.is_some_and(|p| p.virtual_pointer && p.virtual_keyboard);
+    match found {
+        _ if forced => Some(Backend::Portal { wlr_input }),
+        None => None,
+        Some(found) if found.screencopy => Some(Backend::Wlroots),
+        Some(_) => Some(Backend::Portal { wlr_input }),
+    }
+}
+
+/// How this desktop is captured and controlled.
+#[derive(Clone)]
+enum Sharing {
+    Wlroots,
+    Portal {
+        portal: Portal,
+        /// The compositor takes virtual pointers and keyboards all the same.
+        wlr_input: bool,
+    },
 }
 
 fn display(found: goshview_media::Display) -> api::Display {
@@ -40,6 +79,42 @@ fn display(found: goshview_media::Display) -> api::Display {
 impl LinuxDesktop {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A desktop captured through the portal, whatever protocols the
+    /// compositor offers.
+    pub fn with_portal(config: PortalConfig) -> Self {
+        Self {
+            portal: Some(config),
+            ..Self::default()
+        }
+    }
+
+    /// Decided when first needed, from what the compositor offers.
+    fn sharing(&self) -> Sharing {
+        if let Some(sharing) = self.sharing.get() {
+            return sharing.clone();
+        }
+        let found = goshview_capture::protocols().ok();
+        let Some(backend) = choose(found, self.portal.is_some()) else {
+            // Ask again next time: the host may have started first.
+            return Sharing::Wlroots;
+        };
+        self.sharing
+            .get_or_init(|| match backend {
+                Backend::Wlroots => Sharing::Wlroots,
+                Backend::Portal { wlr_input } => {
+                    let config = self.portal.clone().unwrap_or_else(|| PortalConfig {
+                        token_dir: Some(goshview_server::settings::default_dir()),
+                        ..PortalConfig::default()
+                    });
+                    Sharing::Portal {
+                        portal: Portal::new(self.compositor().clone(), config),
+                        wlr_input,
+                    }
+                }
+            })
+            .clone()
     }
 
     fn compositor(&self) -> &Compositor {
@@ -107,6 +182,24 @@ impl Injector for Input {
     }
 }
 
+impl Injector for PortalInput {
+    fn idle(&mut self) {
+        PortalInput::idle(self);
+    }
+
+    fn set_display(&mut self, display_id: &str) {
+        PortalInput::set_display(self, display_id);
+    }
+}
+
+/// Input through the wlroots protocols, aimed at `display_id`.
+fn wayland_input(display_id: String) -> Make<Box<dyn Injector>> {
+    Box::new(move || {
+        let input = WaylandInput::new(Some(&display_id))?;
+        Ok(Box::new(Input(input)) as Box<dyn Injector>)
+    })
+}
+
 impl Desktop for LinuxDesktop {
     fn status(&self) -> api::DesktopStatus {
         let probe = goshview_codec::probe();
@@ -132,7 +225,15 @@ impl Desktop for LinuxDesktop {
     }
 
     fn displays(&self) -> Vec<api::Display> {
-        match self.compositor().list_displays_cached() {
+        let found = match self.sharing() {
+            // While sharing, only what is shared can be shown.
+            Sharing::Portal { portal, .. } => portal.displays().map_err(BoxError::from),
+            Sharing::Wlroots => self
+                .compositor()
+                .list_displays_cached()
+                .map_err(BoxError::from),
+        };
+        match found {
             Ok(found) => found.into_iter().map(display).collect(),
             Err(error) => {
                 eprintln!("goshview-host: cannot list displays: {error}");
@@ -142,26 +243,42 @@ impl Desktop for LinuxDesktop {
     }
 
     fn media(&self, display_id: &str) -> Media {
-        let compositor = self.compositor().clone();
         let output = display_id.to_owned();
-        Media {
-            capture: Box::new(move |request: &CaptureRequest| {
-                let options = CaptureOptions {
-                    display_id: request.display_id.clone(),
-                    max_fps: request.fps,
-                    show_cursor: request.show_cursor,
+        let options = |request: &CaptureRequest| CaptureOptions {
+            display_id: request.display_id.clone(),
+            max_fps: request.fps,
+            show_cursor: request.show_cursor,
+        };
+        let (capture, input): (MakeCapture, Make<Box<dyn Injector>>) = match self.sharing() {
+            Sharing::Wlroots => {
+                let compositor = self.compositor().clone();
+                let capture = Box::new(move |request: &CaptureRequest| {
+                    let capture = WlrCapture::start(&compositor, &options(request))?;
+                    Ok(Box::new(capture) as Box<dyn ScreenCapture>)
+                });
+                (capture, wayland_input(output))
+            }
+            Sharing::Portal { portal, wlr_input } => {
+                let input = if wlr_input {
+                    wayland_input(output)
+                } else {
+                    let portal = portal.clone();
+                    Box::new(move || Ok(Box::new(portal.input(&output)) as Box<dyn Injector>))
                 };
-                let capture = WlrCapture::start(&compositor, &options)?;
-                Ok(Box::new(capture) as Box<dyn ScreenCapture>)
-            }),
+                let capture = Box::new(move |request: &CaptureRequest| {
+                    let capture = portal.capture(&options(request))?;
+                    Ok(Box::new(capture) as Box<dyn ScreenCapture>)
+                });
+                (capture, input)
+            }
+        };
+        Media {
+            capture,
             encoder: Box::new(|config: &EncoderConfig| {
                 let encoder = Encoder::new(*config).map_err(BoxError::from)?;
                 Ok(Box::new(encoder) as Box<dyn VideoEncoder>)
             }),
-            input: Some(Box::new(move || {
-                let input = WaylandInput::new(Some(&output))?;
-                Ok(Box::new(Input(input)) as Box<dyn Injector>)
-            })),
+            input: Some(input),
         }
     }
 
@@ -216,5 +333,35 @@ impl Desktop for LinuxDesktop {
             Error::internal("Could not write the clipboard.").with_detail(error.to_string())
         })?;
         Ok(api::ClipboardResponse::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_portal_only_without_screen_copying() {
+        let offers = |screencopy, virtual_pointer, virtual_keyboard| {
+            Some(Protocols {
+                screencopy,
+                virtual_pointer,
+                virtual_keyboard,
+            })
+        };
+        let portal = |wlr_input| Some(Backend::Portal { wlr_input });
+        // sway and Hyprland.
+        assert_eq!(
+            choose(offers(true, true, true), false),
+            Some(Backend::Wlroots)
+        );
+        // KDE Plasma and GNOME.
+        assert_eq!(choose(offers(false, false, false), false), portal(false));
+        // Input stays with the compositor only if it takes both.
+        assert_eq!(choose(offers(false, true, true), false), portal(true));
+        assert_eq!(choose(offers(false, true, false), false), portal(false));
+        assert_eq!(choose(None, false), None);
+        assert_eq!(choose(None, true), portal(false));
+        assert_eq!(choose(offers(true, true, true), true), portal(true));
     }
 }
