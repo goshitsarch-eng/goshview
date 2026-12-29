@@ -124,4 +124,5 @@ Building the host needs the PipeWire headers and libclang, and running it needs
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified
-until it is built and tried on those systems.
+until it is built and tried on those systems. The viewer cannot even be
+type-checked for them: GPUI's own build steps need each platform's tools.
