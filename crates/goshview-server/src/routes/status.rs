@@ -74,6 +74,7 @@ pub(super) fn status(app: &App, caller: Caller) -> Response {
         url: app.url(),
         screen_recording: !displays.is_empty(),
         same_device: caller.local && !app.config.allow_local_offer,
+        desktop_session: goshview_proto::desktop::session().unwrap_or_default(),
         local_settings: caller.local,
         connections: sessions.len() as u32,
         network_error: lock(&app.network).status.error.clone(),

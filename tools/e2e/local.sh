@@ -59,6 +59,10 @@ sound_switch() {
 }
 
 until_true 50 grep -qs 'is running' "$out/host.log" || fail "the host did not start"
+# Wait out the remote session's own attempt, which would otherwise take over.
+until_true 100 test -e "$out/self.done" || fail "the remote session did not finish its check"
+grep -q 'shares this very screen' "$out/self.log" ||
+    fail "the viewer agreed to view its own screen"
 # A headless compositor has a keyboard only while something provides one.
 target/debug/examples/inject sleep 600000 &
 keyboard=$!

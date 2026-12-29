@@ -101,6 +101,15 @@ fn dial(
     };
     let host = Arc::new(Host::new(address));
     let status = host.connect().map_err(failure)?;
+    let ours = goshview_proto::desktop::session();
+    if status.same_device || ours.is_some_and(|ours| ours == status.desktop_session) {
+        return Err(Failure {
+            message: "That host shares this very screen. Viewing it from here would send \
+                      your keys and pointer round in a loop."
+                .into(),
+            needs_token: false,
+        });
+    }
     let display_id = status
         .displays
         .iter()
@@ -303,6 +312,7 @@ impl Root {
                 window.focus(&self.focus, cx);
             }
             Event::Dialed(Err(failure)) => {
+                eprintln!("goshview: cannot connect: {}", failure.message);
                 self.screen = Screen::Choose;
                 let field = if failure.needs_token {
                     &self.token

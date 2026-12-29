@@ -5,5 +5,6 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod desktop;
 pub mod input;
 pub mod keys;

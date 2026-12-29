@@ -415,6 +415,10 @@ pub struct Status {
     pub desktop: DesktopStatus,
     /// The request came from the host itself, which does not take its own offers.
     pub same_device: bool,
+    /// [`crate::desktop::session`] of the host, or empty. Only goshview sends
+    /// it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub desktop_session: String,
     /// The request came from a program on the host.
     pub local_settings: bool,
     pub displays: Vec<Display>,

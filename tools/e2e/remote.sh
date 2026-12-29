@@ -19,6 +19,21 @@ target/debug/examples/tone play 440 >"$out/tone.log" 2>&1 &
 tone=$!
 trap 'kill "$host" "$wev" "$tone" 2>/dev/null || true; wait 2>/dev/null || true' EXIT INT TERM
 
+# A viewer on the computer it would be viewing must refuse: were it to connect,
+# every key would go round in a loop.
+i=0
+until grep -qs 'is running' "$out/host.log"; do
+    i=$((i + 1))
+    [ "$i" -lt 50 ] || break
+    sleep 0.2
+done
+target/debug/goshview http://127.0.0.1:17442/t/E2E234 >"$out/self.log" 2>&1 &
+self=$!
+sleep 4
+grim "$out/self.png"
+kill "$self" 2>/dev/null || true
+touch "$out/self.done"
+
 i=0
 while [ ! -e "$out/done" ] && [ "$i" -lt 600 ]; do
     i=$((i + 1))

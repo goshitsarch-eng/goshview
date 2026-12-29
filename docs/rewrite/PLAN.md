@@ -58,7 +58,7 @@ tree as the reference until the Rust replacement for it is proven.
 
 - Stage 4: the viewer (`goshview`) connects, shows the host's picture, plays
   its sound, sends pointer and keys, switches displays and passes clipboard
-  text.
+  text. It refuses a host that shares the very screen it is on.
   `tools/e2e.sh` drives it against `goshview-host`, each in its own headless
   compositor with its own PipeWire.
 

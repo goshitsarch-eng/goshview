@@ -172,6 +172,10 @@ fn signs_in_with_the_token_and_watches() {
     let host = Arc::new(Host::new(address));
     let status = host.connect().unwrap();
     assert_eq!(status.name, "desk");
+    // What tells a viewer not to view its own screen.
+    if let Some(ours) = goshview_proto::desktop::session() {
+        assert_eq!(status.desktop_session, ours);
+    }
     assert_eq!(host.displays().unwrap()[0].id, "FAKE-1");
 
     let options = CallOptions {
