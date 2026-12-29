@@ -12,6 +12,11 @@ goshview-input = { path = "../goshview-input" }
 goshview-media = { path = "../goshview-media" }
 goshview-proto = { path = "../goshview-proto" }
 goshview-rtc = { workspace = true }
+goshview-server = { path = "../goshview-server" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 goshview-capture = { path = "../goshview-capture" }
+goshview-encode = { path = "../goshview-encode" }
+
+[dev-dependencies]
+serde_json = "1"

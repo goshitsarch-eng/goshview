@@ -101,6 +101,7 @@ fn negotiate(
             hevc_level: terms.hevc_level,
             max_size: terms.max_size,
             host_addresses: host_addresses(app, caller),
+            direct: caller.direct,
         })
         .inspect_err(|error| {
             let why = error

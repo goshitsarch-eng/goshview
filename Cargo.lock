@@ -501,10 +501,13 @@ name = "goshview-host"
 version = "0.1.0"
 dependencies = [
  "goshview-capture",
+ "goshview-encode",
  "goshview-input",
  "goshview-media",
  "goshview-proto",
  "goshview-rtc",
+ "goshview-server",
+ "serde_json",
 ]
 
 [[package]]

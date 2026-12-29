@@ -166,6 +166,8 @@ pub struct Offer {
     /// The addresses to offer as ICE host candidates: the Tailscale addresses
     /// for a viewer on the tailnet, else the local network's.
     pub host_addresses: Vec<IpAddr>,
+    /// Admitted by the direct network listener rather than over Tailscale.
+    pub direct: bool,
 }
 
 /// The answer to an [`Offer`].

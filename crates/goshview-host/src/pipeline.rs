@@ -95,6 +95,8 @@ pub enum SessionNotice {
     Connected,
     /// The viewer left or stopped answering. The session should be dropped.
     Disconnected,
+    /// Congestion control lowered the bitrate by 5% or more.
+    Congested,
     /// Capture or encoding cannot continue. The session should be dropped.
     Failed(String),
 }
@@ -330,7 +332,10 @@ impl EventHandler {
             }
             HostEvent::KeyframeNeeded => self.shared.request_keyframe(),
             HostEvent::TargetBitrate(bps) => {
-                self.shared.target_bitrate_bps.store(bps, Ordering::Release);
+                let before = self.shared.target_bitrate_bps.swap(bps, Ordering::AcqRel);
+                if bps < before - before / 20 {
+                    (self.notify)(SessionNotice::Congested);
+                }
             }
             HostEvent::DataChannelOpen(label) => {
                 if label == INPUT_CHANNEL {
