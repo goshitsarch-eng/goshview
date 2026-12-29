@@ -1,34 +1,158 @@
-//! The session screen: the host's picture, a toolbar, and input going back.
+//! The session screen: the host's picture under a header of controls, and
+//! input going back.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use goshui::CarbonIcon;
+use goshui::controls::{Button, ButtonKind, ContentSwitcher, ControlSize, IconButton};
+use goshui::kit::component::WindowExt as _;
+use goshui::kit::{
+    AnyElement, App, Bounds, ClipboardItem, Context, Corners, CursorStyle, Decorations,
+    InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+    ParentElement as _, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, Styled as _,
+    Subscription, Task, Window, black, canvas, div, point, px, size,
+};
+use goshui::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use goshui::own_controls::readable;
+use goshui::shell::Header;
+use goshui::theme::{scaled, scaled_px};
 use goshview_client::{Call, Host};
 use goshview_proto::api;
 use goshview_proto::input::{HostMessage, ModifierBits, ViewerMessage};
 use goshview_rtc::session::ViewerEvent;
-use gpui::{
-    AnyElement, ClipboardItem, Context, CursorStyle, ImageSource, KeyDownEvent, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage,
-    ScrollDelta, ScrollEvent, Task, Window, div, img, prelude::*, px, rgb,
-};
 
-use crate::app::{Connected, Event, Events, Root, hang_up, turn_sound_on};
+use crate::app::{Goshview, chord};
+use crate::connect::{Connected, Event, Events, hang_up, turn_sound_on};
 use crate::input::{Fit, Held, button_number, cursor_style};
 use crate::keyboard::{KeyEvent, code_for_key_name};
 use crate::sound::Sound;
-use crate::ui::button;
 use crate::video::{Picture, Video, VideoEvent};
 
-const TOOLBAR: f32 = 40.0;
 /// Wheel notches arrive as lines; the protocol counts pixels, a hundred to a
 /// notch of three lines.
 const PIXELS_PER_LINE: f32 = 100.0 / 3.0;
-/// How long a message stays in the toolbar.
+/// How long a message stays in the header.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// How often raw keys are collected when nothing else prompts it.
 const KEY_POLL: Duration = Duration::from_millis(5);
+/// From this width, at 100%, the header's controls are words.
+const WORDS: f32 = 1100.;
+/// From this width there is room for the line about the picture.
+const STATUS: f32 = 640.;
+/// Below this width the less used controls are behind one button.
+const FOLDED: f32 = 440.;
+/// What the buttons to minimise, maximise and close take, where the window
+/// draws them itself.
+const WINDOW_BUTTONS: f32 = 102.;
+
+/// What a control of the header does.
+type Run = fn(&mut Goshview, &mut Window, &mut Context<Goshview>);
+
+/// The controls of the header that go behind one button in a narrow window.
+const LESS_USED: [(&str, &str, CarbonIcon, Run); 3] = [
+    (
+        "send-clipboard",
+        "Send clipboard",
+        CarbonIcon::Upload,
+        |this, _, cx| this.send_clipboard(cx),
+    ),
+    (
+        "get-clipboard",
+        "Get clipboard",
+        CarbonIcon::Download,
+        |this, _, _| this.get_clipboard(),
+    ),
+    (
+        "fullscreen",
+        "Full screen",
+        CarbonIcon::Maximize,
+        |_, window, _| window.toggle_fullscreen(),
+    ),
+];
+
+/// What there is room for in the header.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    words: bool,
+    status: bool,
+    folded: bool,
+}
+
+impl Room {
+    /// `width` is the window's at 100%. `window_buttons` says that the header
+    /// also holds the window's own buttons, as it does on GNOME.
+    fn of(width: f32, window_buttons: bool) -> Self {
+        let width = if window_buttons {
+            width - WINDOW_BUTTONS
+        } else {
+            width
+        };
+        Self {
+            words: width >= WORDS,
+            status: width >= STATUS,
+            folded: width < FOLDED,
+        }
+    }
+}
+
+/// Shows the display at a place in the list.
+type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// The displays of a host that has more than one.
+#[derive(Clone)]
+struct Displays {
+    names: Vec<String>,
+    shown: usize,
+    choose: Choose,
+}
+
+impl Displays {
+    /// Side by side, for a header with room for them.
+    fn switcher(&self) -> AnyElement {
+        // The switcher fills what it is given, so it is given room for the
+        // longest name beside each other.
+        let longest = self.names.iter().map(|n| n.chars().count()).max();
+        let each = (longest.unwrap_or(0) as f32 * 8. + 40.).clamp(80., 200.);
+        let choose = Rc::clone(&self.choose);
+        let mut switcher = ContentSwitcher::new("displays", "Display of the host")
+            .size(ControlSize::Small)
+            .low_contrast()
+            .selected(self.shown);
+        for name in &self.names {
+            switcher = switcher.option(name.clone());
+        }
+        div()
+            .flex_none()
+            .w(scaled(each * self.names.len() as f32))
+            .child(switcher.on_select(move |index, window, cx| choose(index, window, cx)))
+            .into_any_element()
+    }
+
+    /// Items of a menu, one for each.
+    fn items(&self, mut menu: PopupMenu) -> PopupMenu {
+        for (index, name) in self.names.iter().enumerate() {
+            let choose = Rc::clone(&self.choose);
+            menu = menu.item(
+                PopupMenuItem::new(name.clone())
+                    .checked(index == self.shown)
+                    .on_click(move |_, window, cx| choose(index, window, cx)),
+            );
+        }
+        menu
+    }
+}
+
+const BUTTONS: [MouseButton; 5] = [
+    MouseButton::Left,
+    MouseButton::Middle,
+    MouseButton::Right,
+    MouseButton::Navigate(NavigationDirection::Back),
+    MouseButton::Navigate(NavigationDirection::Forward),
+];
 
 /// Whether the session carries sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,12 +165,12 @@ enum Audio {
 
 pub struct Session {
     host: Arc<Host>,
-    /// `None` only while closing.
+    /// `None` only while closing, and in tests.
     call: Option<Call>,
     video: Video,
     sound: Sound,
     audio: Audio,
-    name: String,
+    pub name: String,
     displays: Vec<api::Display>,
     display_id: String,
     picture: Option<Arc<RenderImage>>,
@@ -55,11 +179,13 @@ pub struct Session {
     hardware: bool,
     /// Pictures replaced since the last draw, still in the graphics memory.
     old: Vec<Arc<RenderImage>>,
+    /// Where in the window the picture may be drawn, as last laid out.
+    area: Bounds<Pixels>,
     cursor: CursorStyle,
-    held: Held,
+    pub held: Held,
     buttons: u8,
     status: String,
-    notice: Option<(String, Instant)>,
+    pub(crate) notice: Option<(String, Instant)>,
     _tasks: [Task<()>; 2],
 }
 
@@ -71,12 +197,42 @@ fn render_image(picture: Picture) -> Option<Arc<RenderImage>> {
     ])))
 }
 
+fn fit(area: Bounds<Pixels>, picture: (u32, u32)) -> Fit {
+    Fit::new(
+        (f32::from(area.origin.x), f32::from(area.origin.y)),
+        (f32::from(area.size.width), f32::from(area.size.height)),
+        picture,
+    )
+}
+
+/// Takes every keystroke of a session before the window can act on it: Tab,
+/// Enter and Ctrl+Q are the host's while it is on screen.
+pub fn session_keys(window: &mut Window, cx: &mut Context<Goshview>) -> Subscription {
+    let view = cx.weak_entity();
+    let ours = window.window_handle();
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() != ours {
+            return;
+        }
+        let taken = view
+            .update(cx, |this, cx| {
+                this.session_keystroke(&event.keystroke, window, cx)
+            })
+            .unwrap_or(false);
+        if taken {
+            cx.stop_propagation();
+        }
+    })
+}
+
 impl Session {
-    pub fn new(connected: Connected, window: &mut Window, cx: &mut Context<Root>) -> Self {
+    pub fn new(connected: Connected, window: &mut Window, cx: &mut Context<Goshview>) -> Self {
         let keys = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(KEY_POLL).await;
-                if this.update(cx, |this, _| this.collect_keys()).is_err() {
+                let collected =
+                    this.update_in(cx, |this, window, cx| this.collect_keys(window, cx));
+                if collected.is_err() {
                     break;
                 }
             }
@@ -97,7 +253,7 @@ impl Session {
         });
         Self {
             host: connected.host,
-            call: Some(connected.call),
+            call: connected.call,
             video: connected.video,
             sound: connected.sound,
             audio: if connected.has_audio {
@@ -112,10 +268,11 @@ impl Session {
             size: (16, 9),
             hardware: false,
             old: Vec::new(),
+            area: Bounds::default(),
             cursor: CursorStyle::Arrow,
             held: Held::default(),
             buttons: 0,
-            status: String::new(),
+            status: "Waiting for the picture…".into(),
             notice: None,
             _tasks: [keys, statistics],
         }
@@ -222,13 +379,15 @@ impl Session {
         };
     }
 
-    fn fit(&self, window: &Window) -> Fit {
-        let viewport = window.viewport_size();
-        let area = (
-            f32::from(viewport.width),
-            f32::from(viewport.height) - TOOLBAR,
-        );
-        Fit::new(area, TOOLBAR, self.size)
+    fn switch_to(&self, events: Events, id: String) {
+        self.in_background(events, move |host, session| {
+            let request = api::DisplaySwitchRequest {
+                display_id: id.clone(),
+                ..Default::default()
+            };
+            host.switch_display(session, &request)?;
+            Ok(Some(Event::Switched(id)))
+        });
     }
 
     /// Runs `work` off the interface's thread and reports what it returns.
@@ -249,17 +408,108 @@ impl Session {
     }
 }
 
-impl Root {
+/// Whether the keyboard is the window's for now, because a menu or a dialog of
+/// its own is open.
+fn keys_are_the_windows(window: &mut Window, cx: &mut Context<Goshview>) -> bool {
+    window.has_active_dialog(cx)
+        || window
+            .context_stack()
+            .iter()
+            // The name GoshUI's menus have.
+            .any(|context| context.contains("GoshMenu"))
+}
+
+impl Goshview {
     /// Sends on the raw keys that have arrived.
-    fn collect_keys(&mut self) {
+    fn collect_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.keyboard.poll();
+        let local = keys_are_the_windows(window, cx);
         let Some(session) = self.session() else {
             return;
         };
         for event in keys {
             match event {
-                KeyEvent::Key { code, down } => session.key(code, down),
+                // A release is passed on whatever is open, so that nothing
+                // stays held on the host.
+                KeyEvent::Key { code, down } if !(down && local) => session.key(code, down),
+                KeyEvent::Key { .. } => {}
                 KeyEvent::Lost => session.release_keys(),
+            }
+        }
+    }
+
+    /// A keystroke while a session is on screen. `true` keeps the window from
+    /// acting on it.
+    fn session_keystroke(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.session().is_none() {
+            return false;
+        }
+        if keys_are_the_windows(window, cx) {
+            // What is typed into a menu or a dialog is not for the host.
+            drop(self.keyboard.poll());
+            return false;
+        }
+        let leave = chord(keystroke, "q");
+        if leave || chord(keystroke, "f") {
+            // The last key of the chord is the window's, not the host's, and
+            // what led up to it is let go there.
+            drop(self.keyboard.poll());
+            if let Some(session) = self.session() {
+                session.release_keys();
+            }
+            if leave {
+                self.leave(None, window, cx);
+            } else {
+                window.toggle_fullscreen();
+            }
+        } else if self.keyboard.is_raw() {
+            self.collect_keys(window, cx);
+        } else if let Some(code) = code_for_key_name(&keystroke.key)
+            && let Some(session) = self.session()
+        {
+            session.key(code, true);
+        }
+        true
+    }
+
+    fn key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keyboard.is_raw() {
+            self.collect_keys(window, cx);
+        } else if let Some(code) = code_for_key_name(&event.keystroke.key)
+            && let Some(session) = self.session()
+        {
+            session.key(code, false);
+        }
+    }
+
+    fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.keyboard.is_raw() {
+            self.collect_keys(window, cx);
+            return;
+        }
+        let Some(session) = self.session() else {
+            return;
+        };
+        let now = event.modifiers;
+        let held = session.held.modifiers();
+        for (down, was, code) in [
+            (now.shift, held.shift(), "ShiftLeft"),
+            (now.control, held.ctrl(), "ControlLeft"),
+            (now.alt, held.alt(), "AltLeft"),
+            (now.platform, held.meta(), "MetaLeft"),
+        ] {
+            if down != was {
+                session.key(code, down);
             }
         }
     }
@@ -327,18 +577,17 @@ impl Root {
             Event::AudioAnswer(answer) => session.take_audio_answer(answer),
             Event::Switched(id) => session.display_id = id,
             Event::Displays(displays) => session.displays = displays,
-            Event::Dialed(_) | Event::Machines(_) => {}
         }
         if let Some(why) = end {
             self.leave(Some(why), window, cx);
         }
     }
 
-    fn pointer_move(&mut self, event: &MouseMoveEvent, window: &mut Window) {
+    fn pointer_move(&mut self, event: &MouseMoveEvent) {
         let Some(session) = self.session() else {
             return;
         };
-        let fit = session.fit(window);
+        let fit = fit(session.area, session.size);
         let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
         // Over the margins only a drag means anything.
         if session.buttons == 0 && !fit.contains(x, y) {
@@ -351,17 +600,11 @@ impl Root {
         });
     }
 
-    fn pointer_button(
-        &mut self,
-        button: MouseButton,
-        down: bool,
-        at: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
-    ) {
+    fn pointer_button(&mut self, button: MouseButton, down: bool, at: Point<Pixels>) {
         let Some(session) = self.session() else {
             return;
         };
-        let fit = session.fit(window);
+        let fit = fit(session.area, session.size);
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let number = button_number(button);
         let bit = 1 << number;
@@ -385,11 +628,11 @@ impl Root {
         });
     }
 
-    fn scroll(&mut self, event: &ScrollEvent, window: &mut Window) {
+    fn scroll(&mut self, event: &ScrollEvent) {
         let Some(session) = self.session() else {
             return;
         };
-        let fit = session.fit(window);
+        let fit = fit(session.area, session.size);
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
             ScrollDelta::Lines(delta) => (delta.x * PIXELS_PER_LINE, delta.y * PIXELS_PER_LINE),
@@ -404,151 +647,254 @@ impl Root {
         });
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent) {
-        if self.keyboard.is_raw() {
-            self.collect_keys();
-        } else if let Some(code) = code_for_key_name(&event.keystroke.key)
-            && let Some(session) = self.session()
-        {
-            session.key(code, true);
+    /// Does what a control of the header asks, and gives the keys back to the
+    /// host.
+    fn control(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        window.focus(&self.session_focus, cx);
+        run(self, window, cx);
+        cx.notify();
+    }
+
+    fn toggle_sound(&mut self) {
+        let events = self.events();
+        if let Some(session) = self.session() {
+            let on = session.toggle_sound(events);
+            self.set_muted(!on);
         }
     }
 
-    fn key_up(&mut self, event: &KeyUpEvent) {
-        if self.keyboard.is_raw() {
-            self.collect_keys();
-        } else if let Some(code) = code_for_key_name(&event.keystroke.key)
-            && let Some(session) = self.session()
-        {
-            session.key(code, false);
-        }
-    }
-
-    fn modifiers_changed(&mut self, event: &ModifiersChangedEvent) {
-        if self.keyboard.is_raw() {
-            self.collect_keys();
-            return;
-        }
+    fn send_clipboard(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let events = self.events();
         let Some(session) = self.session() else {
             return;
         };
-        let now = event.modifiers;
-        let held = session.held.modifiers();
-        for (down, was, code) in [
-            (now.shift, held.shift(), "ShiftLeft"),
-            (now.control, held.ctrl(), "ControlLeft"),
-            (now.alt, held.alt(), "AltLeft"),
-            (now.platform, held.meta(), "MetaLeft"),
-        ] {
-            if down != was {
-                session.key(code, down);
-            }
+        match text {
+            Some(text) => session.in_background(events, move |host, _| {
+                host.set_clipboard(&text)?;
+                Ok(Some(Event::Notice("Sent your clipboard".into())))
+            }),
+            None => session.say("Your clipboard has no text"),
         }
     }
 
-    fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn get_clipboard(&mut self) {
+        let events = self.events();
+        if let Some(session) = self.session() {
+            session.in_background(events, |host, _| {
+                Ok(Some(Event::Clipboard(host.clipboard()?)))
+            });
+        }
+    }
+
+    fn displays(&mut self, cx: &mut Context<Self>) -> Option<Displays> {
+        let session = self.session()?;
+        if session.displays.len() < 2 {
+            return None;
+        }
+        let ids: Vec<String> = session.displays.iter().map(|d| d.id.clone()).collect();
+        let shown = ids
+            .iter()
+            .position(|id| *id == session.display_id)
+            .unwrap_or(0);
+        let names = session.displays.iter().map(|d| d.name.clone()).collect();
+        let view = cx.weak_entity();
+        let choose = move |index: usize, window: &mut Window, cx: &mut App| {
+            let Some(id) = ids.get(index).cloned() else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                this.control(window, cx, |this, _, _| {
+                    let events = this.events();
+                    if let Some(session) = this.session() {
+                        session.switch_to(events, id);
+                    }
+                });
+            });
+        };
+        Some(Displays {
+            names,
+            shown,
+            choose: Rc::new(choose),
+        })
+    }
+
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let room = Room::of(
+            window.viewport_size().width / scaled_px(1., cx),
+            matches!(window.window_decorations(), Decorations::Client { .. }),
+        );
+        let displays = self.displays(cx);
         let Some(session) = self.session() else {
             return div().into_any_element();
         };
-        let displays = session.displays.iter().enumerate().map(|(index, display)| {
-            let id = display.id.clone();
-            let active = display.id == session.display_id;
-            button(("display", index), display.name.clone(), active).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let events = this.events();
-                    let id = id.clone();
-                    if let Some(session) = this.session() {
-                        session.in_background(events, move |host, session| {
-                            let request = api::DisplaySwitchRequest {
-                                display_id: id.clone(),
-                                ..Default::default()
-                            };
-                            host.switch_display(session, &request)?;
-                            Ok(Some(Event::Switched(id)))
-                        });
-                    }
-                    cx.notify();
-                },
-            ))
-        });
-        div()
-            .h(px(TOOLBAR))
-            .w_full()
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .overflow_hidden()
-            .child(div().flex_none().child(session.name.clone()))
-            .children(displays)
-            .child(
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .text_color(rgb(0x9ca3af))
-                    .child(match &session.notice {
-                        Some((notice, _)) => notice.clone(),
-                        None => session.status.clone(),
+        let status = match &session.notice {
+            Some((notice, _)) => notice.clone(),
+            None => session.status.clone(),
+        };
+        let sound = session.sound.is_on();
+        let mut header = Header::new(session.name.clone()).title_bar();
+        match displays.clone().filter(|_| !room.folded) {
+            // Side by side when there are few of them and words fit.
+            Some(displays) if room.words && displays.names.len() < 4 => {
+                header = header.start(displays.switcher());
+            }
+            Some(displays) => {
+                header = header.start(
+                    IconButton::new("display-menu", CarbonIcon::Screen, "Display of the host")
+                        .dropdown_menu(move |menu, _, _| displays.items(menu)),
+                );
+            }
+            None => {}
+        }
+        // At the start, which is cut when the room runs out; the controls at the
+        // end never are.
+        if room.status {
+            header = header.start(
+                readable("status", status)
+                    .min_w_0()
+                    .truncate()
+                    .ml(scaled(16.)),
+            );
+        }
+
+        // With words where there is room, as icons where there is none.
+        let control = |id: &'static str,
+                       label: &'static str,
+                       icon: CarbonIcon,
+                       kind: ButtonKind,
+                       run: Run,
+                       cx: &mut Context<Self>|
+         -> AnyElement {
+            let press = cx.listener(move |this, _, window, cx| this.control(window, cx, run));
+            if room.words {
+                Button::new(id, label)
+                    .kind(kind)
+                    .size(ControlSize::Small)
+                    .on_click(press)
+                    .into_any_element()
+            } else {
+                IconButton::new(id, icon, label)
+                    .kind(kind)
+                    .on_click(press)
+                    .into_any_element()
+            }
+        };
+        header = header.end(control(
+            "sound",
+            if sound { "Sound on" } else { "Sound off" },
+            CarbonIcon::VolumeUp,
+            if sound {
+                ButtonKind::Tertiary
+            } else {
+                ButtonKind::Ghost
+            },
+            |this, _, _| this.toggle_sound(),
+            cx,
+        ));
+        if room.folded {
+            let view = cx.weak_entity();
+            header = header.end(
+                IconButton::new("more", CarbonIcon::OverflowMenuVertical, "More actions")
+                    .dropdown_menu(move |mut menu, _, _| {
+                        if let Some(displays) = &displays {
+                            menu = displays.items(menu).separator();
+                        }
+                        for (_, label, _, run) in LESS_USED {
+                            let view = view.clone();
+                            menu = menu.item(PopupMenuItem::new(label).on_click(
+                                move |_, window, cx| {
+                                    let _ =
+                                        view.update(cx, |this, cx| this.control(window, cx, run));
+                                },
+                            ));
+                        }
+                        menu
                     }),
-            )
-            .child(
-                button(
-                    "sound",
-                    if session.sound.is_on() {
-                        "Sound on"
-                    } else {
-                        "Sound off"
-                    },
-                    session.sound.is_on(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let events = this.events();
+            );
+        } else {
+            for (id, label, icon, run) in LESS_USED {
+                header = header.end(control(id, label, icon, ButtonKind::Ghost, run, cx));
+            }
+        }
+        header = header.end(control(
+            "disconnect",
+            "Disconnect",
+            CarbonIcon::Close,
+            ButtonKind::DangerGhost,
+            |this, window, cx| this.leave(None, window, cx),
+            cx,
+        ));
+        header.into_any_element()
+    }
+
+    /// The host's picture, and the pointer over it.
+    fn screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(session) = self.session() else {
+            return div().into_any_element();
+        };
+        let (image, picture_size, cursor) = (session.picture.clone(), session.size, session.cursor);
+        let view = cx.entity();
+        let picture = canvas(
+            move |bounds, _, cx| {
+                view.update(cx, |this, _| {
                     if let Some(session) = this.session() {
-                        let on = session.toggle_sound(events);
-                        this.set_muted(!on);
+                        session.area = bounds;
                     }
-                    cx.notify();
-                })),
-            )
-            .child(
-                button("send-clipboard", "Send clipboard", false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let text = cx.read_from_clipboard().and_then(|item| item.text());
-                        let events = this.events();
-                        let Some(session) = this.session() else {
-                            return;
-                        };
-                        match text {
-                            Some(text) => session.in_background(events, move |host, _| {
-                                host.set_clipboard(&text)?;
-                                Ok(Some(Event::Notice("Sent your clipboard".into())))
-                            }),
-                            None => session.say("Your clipboard has no text"),
-                        }
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(
-                button("get-clipboard", "Get clipboard", false).on_click(cx.listener(
-                    |this, _, _, _| {
-                        let events = this.events();
-                        if let Some(session) = this.session() {
-                            session.in_background(events, |host, _| {
-                                Ok(Some(Event::Clipboard(host.clipboard()?)))
-                            });
-                        }
-                    },
-                )),
-            )
-            .child(
-                button("fullscreen", "Full screen", false)
-                    .on_click(|_, window, _| window.toggle_fullscreen()),
-            )
-            .child(
-                button("disconnect", "Disconnect", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.leave(None, window, cx))),
-            )
+                });
+                fit(bounds, picture_size)
+            },
+            move |_, fit, window, _| {
+                if let Some(image) = image {
+                    let bounds = Bounds {
+                        origin: point(px(fit.left), px(fit.top)),
+                        size: size(px(fit.width), px(fit.height)),
+                    };
+                    // Fails only for a picture GPUI cannot hold: none is drawn.
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                }
+            },
+        )
+        .size_full();
+        // Black around the picture in every theme, as any player has it.
+        let mut screen = div()
+            .id("screen")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .bg(black())
+            .cursor(cursor)
+            .child(picture);
+        for which in BUTTONS {
+            screen = screen
+                .on_mouse_down(
+                    which,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        window.focus(&this.session_focus, cx);
+                        this.pointer_button(which, true, event.position);
+                    }),
+                )
+                .on_mouse_up(
+                    which,
+                    cx.listener(move |this, event: &MouseUpEvent, _, _| {
+                        this.pointer_button(which, false, event.position);
+                    }),
+                )
+                .on_mouse_up_out(
+                    which,
+                    cx.listener(move |this, event: &MouseUpEvent, _, _| {
+                        this.pointer_button(which, false, event.position);
+                    }),
+                );
+        }
+        screen
+            .on_mouse_move(cx.listener(|this, event, _, _| this.pointer_move(event)))
+            .on_scroll(cx.listener(|this, event, _, _| this.scroll(event)))
             .into_any_element()
     }
 
@@ -557,73 +903,39 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let toolbar = self.toolbar(cx);
-        let focus = self.focus.clone();
-        let picture = self.session().map(|session| {
-            let fit = session.fit(window);
-            div()
-                .absolute()
-                .left(px(0.))
-                .top(px(TOOLBAR))
-                .right(px(0.))
-                .bottom(px(0.))
-                .bg(rgb(0x000000))
-                .cursor(session.cursor)
-                .children(session.picture.clone().map(|image| {
-                    img(ImageSource::Render(image))
-                        .absolute()
-                        .left(px(fit.left))
-                        .top(px(fit.top - TOOLBAR))
-                        .w(px(fit.width))
-                        .h(px(fit.height))
-                }))
-        });
-        let buttons = [
-            MouseButton::Left,
-            MouseButton::Middle,
-            MouseButton::Right,
-            MouseButton::Navigate(gpui::NavigationDirection::Back),
-            MouseButton::Navigate(gpui::NavigationDirection::Forward),
-        ];
-        let screen = picture.map(|mut screen| {
-            for which in buttons {
-                screen = screen
-                    .on_mouse_down(
-                        which,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.focus, cx);
-                            this.pointer_button(which, true, event.position, window);
-                        }),
-                    )
-                    .on_mouse_up(
-                        which,
-                        cx.listener(move |this, event: &MouseUpEvent, window, _| {
-                            this.pointer_button(which, false, event.position, window);
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        which,
-                        cx.listener(move |this, event: &MouseUpEvent, window, _| {
-                            this.pointer_button(which, false, event.position, window);
-                        }),
-                    );
-            }
-            screen
-                .on_mouse_move(cx.listener(|this, event, window, _| {
-                    this.pointer_move(event, window);
-                }))
-                .on_scroll(cx.listener(|this, event, window, _| {
-                    this.scroll(event, window);
-                }))
-        });
+        let header = self.header(window, cx);
+        let screen = self.screen(cx);
         div()
             .size_full()
-            .relative()
-            .track_focus(&focus)
-            .on_key_down(cx.listener(|this, event, _, _| this.key_down(event)))
-            .on_key_up(cx.listener(|this, event, _, _| this.key_up(event)))
-            .on_modifiers_changed(cx.listener(|this, event, _, _| this.modifiers_changed(event)))
-            .child(toolbar)
-            .children(screen)
+            .flex()
+            .flex_col()
+            .key_context("Session")
+            .track_focus(&self.session_focus)
+            // Before any control can take the release of a key for a press.
+            .capture_key_up(cx.listener(|this, event, window, cx| {
+                this.key_up(event, window, cx);
+                cx.stop_propagation();
+            }))
+            .on_modifiers_changed(cx.listener(|this, event, window, cx| {
+                this.modifiers_changed(event, window, cx);
+            }))
+            .child(header)
+            .child(screen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_windows_own_buttons_take_room_from_the_header() {
+        assert!(Room::of(1100., false).words);
+        assert!(!Room::of(1100., true).words);
+        assert!(Room::of(1280., true).words);
+        assert!(!Room::of(500., false).folded);
+        assert!(Room::of(500., true).folded);
+        assert!(Room::of(360., false).folded);
+        assert!(!Room::of(360., false).status);
     }
 }

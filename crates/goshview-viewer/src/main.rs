@@ -2,18 +2,7 @@
 //! host.
 #![deny(unsafe_code)]
 
-mod app;
-mod config;
-mod input;
-mod keyboard;
-mod session;
-mod share;
-mod sound;
-mod text;
-mod ui;
-mod video;
-
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use std::sync::Arc;
 
 const HELP: &str = "\
 Usage: goshview [address]
@@ -25,6 +14,10 @@ http://192.168.1.5:7444/t/TOKEN. --list prints the machines found.
 
 The same window shares this computer: start or stop its host, share on the
 local network, set a password and wake sleeping computers.
+
+While viewing, every key goes to the other computer. Ctrl+Alt+Shift+Q
+disconnects and Ctrl+Alt+Shift+F switches full screen. Elsewhere, Ctrl+K lists
+the window's commands and their shortcuts.
 
 Video is decoded on the GPU where VA-API can, and on the CPU otherwise. Set
 GOSHVIEW_SOFTWARE_DECODE=1 to keep it on the CPU.";
@@ -56,27 +49,9 @@ fn main() {
         Some("-V" | "--version") => return println!("goshview {}", env!("CARGO_PKG_VERSION")),
         _ => {}
     }
-    gpui_platform::application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1100.), px(700.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("goshview".into()),
-                ..Default::default()
-            }),
-            app_id: Some("goshview".into()),
-            ..Default::default()
-        };
-        cx.open_window(options, |window, cx| {
-            cx.new(|cx| app::Root::new(start, window, cx))
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    goshview_viewer::run(
+        Arc::new(goshview_viewer::system::Real),
+        goshview_viewer::config::path(),
+        start,
+    );
 }

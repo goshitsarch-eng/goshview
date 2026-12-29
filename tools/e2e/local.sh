@@ -53,7 +53,7 @@ hears_tone() {
 silent() {
     heard | awk '{ exit !($1 < 0.01) }'
 }
-# The toolbar's sound switch.
+# The header's sound switch.
 sound_switch() {
     target/debug/examples/inject move 0.6 0.028 sleep 200 click
 }
@@ -74,7 +74,7 @@ grim "$out/viewer.png"
 sound_switch
 until_true 10 silent || fail "the sound did not stop: $(heard)"
 
-# The picture is 1280x720 fitted below a 40 pixel toolbar: 1209x680 at (36, 40).
+# The picture is 1280x720 fitted below a 40 pixel header: 1209x680 at (36, 40).
 # The host's (300, 250), inside wev, is therefore at (319, 276) here.
 target/debug/examples/inject move 0.249 0.383 sleep 300 click sleep 300 \
     key KeyH key KeyI down ShiftRight key KeyA up ShiftRight
@@ -96,9 +96,11 @@ grep -q 'button: 272' "$out/wev.log" || fail "the click did not reach the host"
 sleep 0.5
 grim "$out/viewer.png"
 
-# Disconnect, by the button at the right end of the toolbar.
+# Disconnect, by the button at the right end of the header.
 shows_chooser() {
-    [ "$(pixel "1000,600")" = "27 30 37" ]
+    # The page's background in the light theme, which a session without a
+    # desktop portal starts in.
+    [ "$(pixel "1000,600")" = "244 244 244" ]
 }
 target/debug/examples/inject move 0.955 0.028 sleep 200 click
 until_true 25 shows_chooser || fail "the Disconnect button did nothing"
@@ -118,4 +120,17 @@ until_true 50 grep -q 'sym: q ' "$out/wev.log" || fail "no keys after reconnecti
 ! grep -qE 'sym: (z|Return) ' "$out/wev.log" ||
     fail "keys typed while disconnected reached the host"
 
-echo "e2e: picture, sound, click, keys and reconnection all work"
+# Keys that the window would act on elsewhere are the host's during a session:
+# Tab would move to a button, Enter press it, and Ctrl+Q quit.
+target/debug/examples/inject key Tab key Enter down ControlLeft key KeyQ up ControlLeft sleep 800
+until_true 25 grep -q 'sym: Return ' "$out/wev.log" || fail "Enter did not reach the host"
+grep -q 'sym: Tab ' "$out/wev.log" || fail "Tab did not reach the host"
+kill -0 "$viewer" 2>/dev/null || fail "Ctrl+Q quit the viewer instead of reaching the host"
+shows_remote || fail "Tab and Enter ended the session"
+
+# The window's own way out, from the keyboard alone.
+target/debug/examples/inject down ControlLeft down AltLeft down ShiftLeft key KeyQ \
+    up ShiftLeft up AltLeft up ControlLeft
+until_true 25 shows_chooser || fail "Ctrl+Alt+Shift+Q did not disconnect"
+
+echo "e2e: picture, sound, click, keys, reconnection and the disconnect chord all work"

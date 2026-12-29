@@ -21,8 +21,11 @@ goshview-codec = { path = "../goshview-codec" }
 goshview-proto = { path = "../goshview-proto" }
 goshview-server = { path = "../goshview-server" }
 goshview-rtc = { workspace = true }
-gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
+# The interface. GoshUI brings GPUI and GPUI Kit: they are reached through
+# `goshui::kit`, and upgraded only with GoshUI. The kit is named here because
+# GPUI's macros look for it.
+goshui = { git = "https://github.com/goshitsarch-eng/GoshUI-GPUI", tag = "v1.0.0" }
+gpui-kit = "=1.1.0"
 image = { version = "0.25", default-features = false }
 # Reads packets from the network: keep it behind `sound.rs`, so that libopus can
 # take its place.
@@ -31,6 +34,9 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smallvec = "1"
+
+[dev-dependencies]
+goshui = { git = "https://github.com/goshitsarch-eng/GoshUI-GPUI", tag = "v1.0.0", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 raw-window-handle = "0.6"

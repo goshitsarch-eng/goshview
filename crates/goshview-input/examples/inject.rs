@@ -39,13 +39,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                     seq,
                 });
             }
-            "click" => {
+            "click" | "right-click" => {
                 for down in [true, false] {
                     seq += 1;
                     messages.push(ViewerMessage::PointerButton {
                         down,
                         modifiers: held,
-                        button: 0,
+                        button: if command == "click" { 0 } else { 2 },
                         position,
                         seq,
                     });

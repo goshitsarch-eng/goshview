@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use goshui::kit::{CursorStyle, MouseButton, NavigationDirection};
 use goshview_proto::input::{ModifierBits, Position, ViewerMessage};
-use gpui::{CursorStyle, MouseButton, NavigationDirection};
 
 /// Where the picture sits in the window, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,9 +16,9 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// The largest rectangle of the picture's shape, centred in an area that
-    /// starts `top` down the window.
-    pub fn new(area: (f32, f32), top: f32, picture: (u32, u32)) -> Self {
+    /// The largest rectangle of the picture's shape, centred in the area that
+    /// starts at `origin` in the window.
+    pub fn new(origin: (f32, f32), area: (f32, f32), picture: (u32, u32)) -> Self {
         let (aw, ah) = (area.0.max(1.0), area.1.max(1.0));
         let (pw, ph) = (picture.0.max(1) as f32, picture.1.max(1) as f32);
         // The side that limits takes the area's length exactly.
@@ -28,8 +28,8 @@ impl Fit {
             (pw * ah / ph, ah)
         };
         Self {
-            left: (aw - width) / 2.0,
-            top: top + (ah - height) / 2.0,
+            left: origin.0 + (aw - width) / 2.0,
+            top: origin.1 + (ah - height) / 2.0,
             width,
             height,
         }
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn the_picture_is_centred_and_positions_follow_it() {
-        let fit = Fit::new((1000.0, 1000.0), 40.0, (1920, 1080));
+        let fit = Fit::new((0.0, 40.0), (1000.0, 1000.0), (1920, 1080));
         assert_eq!((fit.width, fit.height), (1000.0, 562.5));
         assert_eq!((fit.left, fit.top), (0.0, 258.75));
         let at = |x, y| {
@@ -143,6 +143,9 @@ mod tests {
         // Outside, as while dragging, stays on the edge.
         assert_eq!(at(-50.0, 2000.0), (0, 65535));
         assert!(fit.contains(1.0, 300.0) && !fit.contains(1.0, 100.0));
+        // The area need not start at the window's left edge.
+        let beside = Fit::new((256.0, 40.0), (1000.0, 1000.0), (1920, 1080));
+        assert_eq!((beside.left, beside.top), (256.0, 258.75));
     }
 
     #[test]

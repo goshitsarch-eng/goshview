@@ -153,14 +153,14 @@ pub struct Keyboard {
 impl Keyboard {
     /// Looks for a source of physical keys, once.
     #[cfg(target_os = "linux")]
-    pub fn start(&mut self, window: &gpui::Window) {
+    pub fn start(&mut self, window: &goshui::kit::Window) {
         if self.raw.is_none() {
             self.raw = wayland::RawKeyboard::new(window);
         }
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn start(&mut self, _window: &gpui::Window) {}
+    pub fn start(&mut self, _window: &goshui::kit::Window) {}
 
     /// Whether [`poll`](Self::poll) reports keys, rather than GPUI's events.
     pub fn is_raw(&self) -> bool {

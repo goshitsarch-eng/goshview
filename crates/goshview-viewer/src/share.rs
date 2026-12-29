@@ -2,85 +2,48 @@
 //! goshview host.
 
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
-use goshview_proto::api;
-use goshview_server::local::{Local, Trouble};
-use goshview_server::service::Service;
-use goshview_server::settings::default_dir;
-use goshview_server::{Settings, direct_urls};
-use gpui::{
-    AppContext, ClipboardItem, Context, Div, Entity, Focusable, ImageSource, RenderImage,
-    SharedString, Window, div, img, prelude::*, px, rgb,
+use goshui::controls::{
+    Button, ButtonKind, CodeSnippet, ContentSwitcher, ControlSize, Field, InlineLoading,
+    InlineNotification, Modal, ModalSize, Status, Toggle,
 };
+use goshui::desktop::{Notice, NotificationCenter};
+use goshui::kit::component::Icon;
+use goshui::kit::component::input::{InputEvent, InputState};
+use goshui::kit::{
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ImageSource, IntoElement,
+    ParentElement as _, Render, RenderImage, SharedString, Styled as _, StyledImage as _,
+    Subscription, Window, div, img, prelude::FluentBuilder as _,
+};
+use goshui::own_controls::readable;
+use goshui::shell::Section;
+use goshui::theme::scaled;
+use goshui::{ActiveCarbon as _, CarbonIcon};
+use goshview_proto::api;
+use goshview_server::local::Trouble;
 
-use crate::text::{FieldEvent, TextField};
-use crate::ui::{button, checkbox};
+use crate::computers::{columns, heading, page};
+use crate::system::{LOGS, Snapshot, System};
 
 const EVERY: Duration = Duration::from_secs(3);
 /// How often the other computers are asked about, in looks at this one.
 const AROUND_EVERY: u32 = 10;
+/// The side of the QR code on the page, at 100%.
 const QR_SIDE: f32 = 168.;
-const LOGS: &str = "journalctl --user -u goshview-host";
-const QUIET: u32 = 0x9ca3af;
-const BAD: u32 = 0xf08080;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
     Tailscale,
     Direct,
 }
 
-/// What was found out about this computer's host.
-pub struct Snapshot {
-    pub host: Result<api::Status, Trouble>,
-    /// The background service is active.
-    service: bool,
-    at_login: bool,
-    password: Result<bool, String>,
-    /// Where viewers on the local network would go.
-    direct_urls: Vec<String>,
-}
-
-fn settings() -> Settings {
-    Settings::new(default_dir())
-}
-
-fn local() -> Local {
-    Local::new(settings())
-}
-
-/// Blocks while it asks the host and systemd.
-fn gather() -> Snapshot {
-    let service = Service::system();
-    let host = local().status();
-    let direct_urls = host
-        .as_ref()
-        .ok()
-        .and_then(|status| status.direct.as_ref())
-        .filter(|direct| direct.enabled)
-        .map(|direct| direct_urls(direct.port, &direct.token))
-        .unwrap_or_default();
-    Snapshot {
-        host,
-        service: service.is_running(),
-        at_login: service.starts_at_login(),
-        password: settings()
-            .password_hash()
-            .map(|hash| hash.is_some())
-            .map_err(|error| error.to_string()),
-        direct_urls,
-    }
-}
-
-/// Something to say, and whether it went wrong.
-type Note = Option<(String, bool)>;
-
-/// What an action has to say for itself.
+/// What an action has to say for itself when it worked.
 type Outcome = Result<Option<String>, String>;
 
 pub struct Share {
+    system: Arc<dyn System>,
+    notices: Entity<NotificationCenter>,
     pub seen: Option<Snapshot>,
     /// The other hosts: those that answer, then those asleep.
     pub peers: Vec<api::Peer>,
@@ -89,20 +52,20 @@ pub struct Share {
     pub visible: bool,
     looking: bool,
     busy: bool,
-    tab: Tab,
-    note: Note,
-    /// How waking another computer went.
-    pub woke: Note,
-    port: Entity<TextField>,
+    pub tab: Tab,
+    /// Why the last thing asked for did not work.
+    pub problem: Option<String>,
+    port: Entity<InputState>,
     editing_port: bool,
-    password: Entity<TextField>,
-    again: Entity<TextField>,
-    changing_password: bool,
+    password: Entity<InputState>,
+    again: Entity<InputState>,
+    password_wrong: Option<&'static str>,
     /// Which of the local addresses is shown.
     address: usize,
     /// The code on show and what it says.
     code: Option<(String, Arc<RenderImage>)>,
     old_codes: Vec<Arc<RenderImage>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// How long ago Tailscale's `LastSeen` was.
@@ -143,7 +106,7 @@ fn epoch(text: &str) -> Option<u64> {
     u64::try_from(days * 86400 + time - offset).ok()
 }
 
-/// A QR code, black on white with the margin scanners want.
+/// A QR code, black on white with the margin scanners want, in every theme.
 fn qr_image(data: &str) -> Option<Arc<RenderImage>> {
     const MODULE: u32 = 6;
     const MARGIN: u32 = 4;
@@ -167,34 +130,41 @@ fn qr_image(data: &str) -> Option<Arc<RenderImage>> {
     ])))
 }
 
-fn words(text: impl Into<SharedString>, color: u32) -> Div {
-    div().text_color(rgb(color)).child(text.into())
+fn column() -> goshui::kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .w_full()
+        .gap(scaled(16.))
 }
 
-fn line() -> Div {
-    div().flex().flex_wrap().items_center().gap_2()
+fn line() -> goshui::kit::Div {
+    div().flex().flex_wrap().items_center().gap(scaled(8.))
+}
+
+fn group(id: &'static str, title: &'static str, content: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .child(Section::new(id, title).child(div().w_full().pt(scaled(16.)).child(content)))
+        .into_any_element()
 }
 
 impl Share {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let port = cx.new(|cx| TextField::new("Port", cx));
-        let password = cx.new(|cx| TextField::new("New password", cx));
-        let again = cx.new(|cx| TextField::new("The same again", cx));
-        let (first, second) = (password.focus_handle(cx), again.focus_handle(cx));
-        password.update(cx, |field, _| {
-            field.secret = true;
-            field.next = Some(second);
-        });
-        again.update(cx, |field, _| {
-            field.secret = true;
-            field.next = Some(first);
-        });
-        cx.subscribe(&port, |this, _, _: &FieldEvent, cx| this.save_port(cx))
-            .detach();
-        for field in [&password, &again] {
-            cx.subscribe(field, |this, _, _: &FieldEvent, cx| this.save_password(cx))
-                .detach();
-        }
+    pub fn new(
+        system: Arc<dyn System>,
+        notices: Entity<NotificationCenter>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let port = cx.new(|cx| InputState::new(window, cx));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let again = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let subscriptions = vec![cx.subscribe_in(&port, window, |this, _, event, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.save_port(cx);
+            }
+        })];
         cx.spawn(async move |this, cx| {
             let mut looks = 0u32;
             loop {
@@ -215,6 +185,8 @@ impl Share {
         })
         .detach();
         Self {
+            system,
+            notices,
             seen: None,
             peers: Vec::new(),
             looking_around: false,
@@ -222,16 +194,33 @@ impl Share {
             looking: false,
             busy: false,
             tab: Tab::Tailscale,
-            note: None,
-            woke: None,
+            problem: None,
             port,
             editing_port: false,
             password,
             again,
-            changing_password: false,
+            password_wrong: None,
             address: 0,
             code: None,
             old_codes: Vec::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// One line about this computer's host, for the status bar.
+    pub fn summary(&self) -> SharedString {
+        let Some(seen) = &self.seen else {
+            return "Looking…".into();
+        };
+        match &seen.host {
+            Ok(status) if status.sessions.is_empty() => {
+                format!("Sharing as {}", status.name).into()
+            }
+            Ok(status) => format!("Sharing as {}, being viewed", status.name).into(),
+            Err(Trouble::NotRunning) => "Not sharing".into(),
+            Err(Trouble::DirectMode) => "Sharing in direct mode".into(),
+            Err(Trouble::OtherHost(_)) => "Not sharing: another host has the port".into(),
+            Err(Trouble::Failed(_)) => "The host cannot be asked".into(),
         }
     }
 
@@ -239,8 +228,10 @@ impl Share {
         if self.busy || std::mem::replace(&mut self.looking, true) {
             return;
         }
+        let system = Arc::clone(&self.system);
+        let seen = cx.background_spawn(async move { system.snapshot() });
         cx.spawn(async move |this, cx| {
-            let seen = cx.background_executor().spawn(async { gather() }).await;
+            let seen = seen.await;
             let _ = this.update(cx, |this, cx| {
                 this.looking = false;
                 this.seen = Some(seen);
@@ -254,11 +245,10 @@ impl Share {
         if std::mem::replace(&mut self.looking_around, true) {
             return;
         }
+        let system = Arc::clone(&self.system);
+        let peers = cx.background_spawn(async move { system.around() });
         cx.spawn(async move |this, cx| {
-            let peers = cx
-                .background_executor()
-                .spawn(async { goshview_server::look_around(&settings()) })
-                .await;
+            let peers = peers.await;
             let _ = this.update(cx, |this, cx| {
                 this.looking_around = false;
                 this.peers = peers;
@@ -268,29 +258,38 @@ impl Share {
         .detach();
     }
 
-    /// Does `work` off the interface's thread, then looks again.
-    fn run(
+    fn say(&mut self, status: Status, title: String, cx: &mut Context<Self>) {
+        self.notices.update(cx, |notices, cx| {
+            notices.push(Notice::new(status, title), cx);
+        });
+    }
+
+    /// Does `work` off the interface's thread, then looks again. A failure is
+    /// kept on the page.
+    fn act(
         &mut self,
         cx: &mut Context<Self>,
-        say: fn(&mut Self) -> &mut Note,
-        work: impl FnOnce() -> Outcome + Send + 'static,
+        work: impl FnOnce(&dyn System) -> Outcome + Send + 'static,
     ) {
         if std::mem::replace(&mut self.busy, true) {
             return;
         }
-        *say(self) = None;
+        self.problem = None;
+        let system = Arc::clone(&self.system);
+        let done = cx.background_spawn(async move {
+            let done = work(system.as_ref());
+            (done, system.snapshot())
+        });
         cx.spawn(async move |this, cx| {
-            let (done, seen) = cx
-                .background_executor()
-                .spawn(async move { (work(), gather()) })
-                .await;
+            let (done, seen) = done.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                *say(this) = match done {
-                    Ok(said) => said.map(|said| (said, false)),
-                    Err(why) => Some((why, true)),
-                };
                 this.seen = Some(seen);
+                match done {
+                    Ok(Some(said)) => this.say(Status::Success, said, cx),
+                    Ok(None) => {}
+                    Err(why) => this.problem = Some(why),
+                }
                 cx.notify();
             });
         })
@@ -298,59 +297,36 @@ impl Share {
         cx.notify();
     }
 
-    fn act(&mut self, cx: &mut Context<Self>, work: impl FnOnce() -> Outcome + Send + 'static) {
-        self.run(cx, |this| &mut this.note, work);
-    }
-
-    /// Wakes a sleeping computer that our host has seen before.
+    /// Wakes a sleeping computer that our host has seen before. It is asked for
+    /// from another page, so both outcomes are told in passing.
     pub fn wake(&mut self, id: String, cx: &mut Context<Self>) {
-        self.run(
-            cx,
-            |this| &mut this.woke,
-            move || {
-                let sent = local().wake(&id, None).map_err(|why| why.to_string())?;
-                Ok(Some(format!("Wake packet sent via {}.", sent.via)))
-            },
-        );
+        let system = Arc::clone(&self.system);
+        let sent = cx.background_spawn(async move { system.wake(&id) });
+        cx.spawn(async move |this, cx| {
+            let sent = sent.await;
+            let _ = this.update(cx, |this, cx| match sent {
+                Ok(via) => this.say(Status::Success, format!("Wake packet sent via {via}."), cx),
+                Err(why) => this.say(Status::Error, why, cx),
+            });
+        })
+        .detach();
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
-        self.act(cx, || {
-            let service = Service::system();
-            service.start().map_err(|error| error.to_string())?;
-            let local = local();
-            for _ in 0..40 {
-                thread::sleep(Duration::from_millis(250));
-                if local.status().is_ok() {
-                    return Ok(None);
-                }
-            }
-            Err(format!("The host did not start. See: {LOGS}"))
-        });
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.act(cx, |system| system.start_sharing().map(|()| None));
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
-        self.act(cx, || {
-            Service::system()
-                .stop()
-                .map_err(|error| error.to_string())?;
-            thread::sleep(Duration::from_millis(500));
-            Ok(None)
-        });
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.act(cx, |system| system.stop_sharing().map(|()| None));
     }
 
     fn set_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.act(cx, move || {
-            Service::system()
-                .set_starts_at_login(on)
-                .map_err(|error| error.to_string())?;
-            Ok(None)
-        });
+        self.act(cx, move |system| system.set_at_login(on).map(|()| None));
     }
 
     fn set_direct(&mut self, request: api::DirectRequest, cx: &mut Context<Self>) {
-        self.act(cx, move || {
-            local().set_direct(request).map_err(|why| why.to_string())?;
+        self.act(cx, move |system| {
+            system.set_direct(request)?;
             Ok(request
                 .rotate_token
                 .then(|| "New token made. Those who used the old one are signed out.".to_owned()))
@@ -358,9 +334,9 @@ impl Share {
     }
 
     fn save_port(&mut self, cx: &mut Context<Self>) {
-        let typed = self.port.read(cx).content.trim().to_owned();
+        let typed = self.port.read(cx).value().trim().to_owned();
         let Ok(port) = typed.parse::<u16>() else {
-            self.note = Some(("That is not a port number.".to_owned(), true));
+            self.problem = Some("That is not a port number.".to_owned());
             cx.notify();
             return;
         };
@@ -372,49 +348,110 @@ impl Share {
         self.set_direct(request, cx);
     }
 
-    fn save_password(&mut self, cx: &mut Context<Self>) {
-        let password = self.password.read(cx).content.clone();
-        let again = self.again.read(cx).content.clone();
-        let wrong = if password.is_empty() {
+    /// Takes the two fields. `false` keeps the dialog open.
+    fn save_password(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let password = self.password.read(cx).value().to_string();
+        let again = self.again.read(cx).value().to_string();
+        self.password_wrong = if password.is_empty() {
             Some("Type a password.")
         } else if password != again {
             Some("The two differ.")
         } else {
             None
         };
-        if let Some(wrong) = wrong {
-            self.note = Some((wrong.to_owned(), true));
-            cx.notify();
-            return;
+        cx.notify();
+        if self.password_wrong.is_some() {
+            return false;
         }
-        self.forget_typed(cx);
-        self.act(cx, move || {
-            settings()
-                .set_password(&password)
-                .map_err(|error| error.to_string())?;
+        self.forget_typed(window, cx);
+        self.act(cx, move |system| {
+            system.set_password(&password)?;
             Ok(Some(
                 "Password set. Anyone connected is dropped.".to_owned(),
             ))
         });
+        true
     }
 
-    fn forget_typed(&mut self, cx: &mut Context<Self>) {
-        self.changing_password = false;
+    fn forget_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password_wrong = None;
         for field in [&self.password, &self.again] {
-            field.update(cx, |field, cx| field.set(String::new(), cx));
+            field.update(cx, |state, cx| state.set_value("", window, cx));
         }
-        cx.notify();
     }
 
-    fn remove_password(&mut self, cx: &mut Context<Self>) {
-        self.act(cx, || {
-            settings()
-                .clear_password()
-                .map_err(|error| error.to_string())?;
-            Ok(Some(
-                "Viewers are no longer asked for a password.".to_owned(),
-            ))
-        });
+    pub fn ask_new_password(&mut self, change: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_typed(window, cx);
+        let view = cx.weak_entity();
+        let (save, cancel) = (view.clone(), view.clone());
+        let (password, again) = (self.password.clone(), self.again.clone());
+        let title = if change {
+            "Change the password"
+        } else {
+            "Set a password"
+        };
+        Modal::new(title)
+            .size(ModalSize::Small)
+            .body(move |_, cx| {
+                let wrong = view.upgrade().and_then(|view| view.read(cx).password_wrong);
+                let second = Field::password("The same again", &again);
+                column()
+                    .child(
+                        div()
+                            .w_full()
+                            .child(Field::password("New password", &password)),
+                    )
+                    .child(div().w_full().child(match wrong {
+                        Some(why) => second.invalid(why),
+                        None => second,
+                    }))
+            })
+            .confirm("Save password", move |window, cx| {
+                save.update(cx, |this, cx| this.save_password(window, cx))
+                    .unwrap_or(true)
+            })
+            .on_cancel(move |window, cx| {
+                let _ = cancel.update(cx, |this, cx| this.forget_typed(window, cx));
+                true
+            })
+            .open(window, cx);
+    }
+
+    fn ask_remove_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        Modal::new("Remove the password?")
+            .size(ModalSize::Small)
+            .text("Viewers will no longer be asked for one.")
+            .danger("Remove", move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.act(cx, |system| {
+                        system.clear_password()?;
+                        Ok(Some(
+                            "Viewers are no longer asked for a password.".to_owned(),
+                        ))
+                    });
+                });
+                true
+            })
+            .open(window, cx);
+    }
+
+    fn ask_new_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        Modal::new("Make a new token?")
+            .size(ModalSize::Small)
+            .text("Those who use the old one are signed out and need the new link.")
+            .danger("New token", move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let request = api::DirectRequest {
+                        rotate_token: true,
+                        ..api::DirectRequest::default()
+                    };
+                    this.set_direct(request, cx);
+                });
+                true
+            })
+            .open(window, cx);
     }
 
     /// The QR code of `data`, made once.
@@ -431,85 +468,115 @@ impl Share {
         Some(image)
     }
 
-    /// A link with what to do with it.
-    fn link(&mut self, url: &str, cx: &mut Context<Self>) -> Div {
-        let copied = url.to_owned();
-        div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_2()
-            .child(div().w_full().child(url.to_owned()))
-            .child(button("copy-link", "Copy link", true).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                    this.note = Some(("Link copied.".to_owned(), false));
-                    cx.notify();
-                },
-            )))
+    /// A link, a button to copy it, and its QR code.
+    fn link(&mut self, url: &str) -> AnyElement {
+        column()
+            .child(
+                div()
+                    .w_full()
+                    .child(CodeSnippet::new("link", url.to_owned())),
+            )
             .children(self.code(url).map(|image| {
                 img(ImageSource::Render(image))
-                    .w(px(QR_SIDE))
-                    .h(px(QR_SIDE))
-                    .rounded_md()
+                    .w(scaled(QR_SIDE))
+                    .h(scaled(QR_SIDE))
+                    .flex_none()
+                    .object_fit(goshui::kit::ObjectFit::Contain)
             }))
+            .into_any_element()
     }
 
-    fn status_lines(&self, cx: &mut Context<Self>) -> Div {
-        let lines = div().flex().flex_col().gap_2();
+    fn status(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(seen) = &self.seen else {
-            return lines.child(words("Looking…", QUIET));
+            return InlineLoading::new("asking", "Looking…").into_any_element();
+        };
+        let carbon = cx.carbon();
+        let told = |icon: CarbonIcon, color, text: String| {
+            line()
+                .child(Icon::new(icon).size(scaled(16.)).text_color(color))
+                .child(readable("status", text))
         };
         let start = || {
-            button("start", "Start sharing", true)
+            Button::new("start", "Start sharing")
+                .icon(CarbonIcon::PlayFilledAlt)
                 .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
         };
-        let stop = cx.listener(|this, _, _, cx| this.stop(cx));
+        let stop = || {
+            Button::new("stop", "Stop sharing")
+                .kind(ButtonKind::Secondary)
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+        };
         match &seen.host {
-            Ok(status) => {
-                let how = if seen.service {
-                    line().child(button("stop", "Stop sharing", false).on_click(stop))
+            Ok(status) => column()
+                .child(told(
+                    CarbonIcon::CheckmarkFilled,
+                    carbon.support_success,
+                    format!("Sharing as {}", status.name),
+                ))
+                .when(status.displays.is_empty(), |parts| {
+                    parts.child(InlineNotification::new(
+                        "no-display",
+                        Status::Error,
+                        "No display to share",
+                    ))
+                })
+                .child(if seen.service {
+                    stop().into_any_element()
                 } else {
-                    line().child(words("Started from a terminal; stop it there.", QUIET))
-                };
-                lines
-                    .child(words(format!("● Sharing as {}", status.name), 0x6ee7a0))
-                    .children(
-                        (status.displays.is_empty()).then(|| words("No display to share.", BAD)),
-                    )
-                    .child(how)
-            }
-            Err(Trouble::NotRunning) => lines
-                .child(words("○ Not sharing", QUIET))
-                .child(line().child(start()))
+                    readable("terminal", "Started from a terminal; stop it there.")
+                        .into_any_element()
+                }),
+            Err(Trouble::NotRunning) => column()
+                .child(told(
+                    CarbonIcon::CircleDash,
+                    carbon.icon_secondary,
+                    "Not sharing".to_owned(),
+                ))
+                .child(start())
                 // A service that runs and does not answer is failing.
-                .children(seen.service.then(|| {
-                    line()
-                        .child(words(format!("It keeps failing. See: {LOGS}"), BAD))
-                        .child(button("stop", "Stop", false).on_click(stop))
-                })),
-            Err(Trouble::DirectMode) => lines.child(words(
-                "● Sharing in direct mode, started from a terminal, which printed its \
-                 address.",
-                0x6ee7a0,
+                .when(seen.service, |parts| {
+                    parts
+                        .child(
+                            InlineNotification::new(
+                                "failing",
+                                Status::Error,
+                                "The host keeps failing",
+                            )
+                            .text(format!("See: {LOGS}")),
+                        )
+                        .child(stop())
+                }),
+            Err(Trouble::DirectMode) => column().child(told(
+                CarbonIcon::CheckmarkFilled,
+                carbon.support_success,
+                "Sharing in direct mode, started from a terminal, which printed its address."
+                    .to_owned(),
             )),
-            Err(Trouble::OtherHost(port)) => lines.child(words(
-                format!(
-                    "Another host, perhaps TailRemote's, is using port {port}. Stop it to \
-                     share with goshview."
-                ),
-                0xf0c674,
-            )),
-            Err(Trouble::Failed(why)) => lines.child(words(why.clone(), BAD)),
+            Err(Trouble::OtherHost(port)) => column().child(
+                InlineNotification::new(
+                    "other-host",
+                    Status::Warning,
+                    "Another host has the port",
+                )
+                .text(format!(
+                    "Another host, perhaps TailRemote's, is using port {port}. Stop it to share \
+                     with goshview."
+                )),
+            ),
+            Err(Trouble::Failed(why)) => column().child(
+                InlineNotification::new("failed", Status::Error, "The host cannot be asked")
+                    .text(why.clone()),
+            ),
         }
+        .into_any_element()
     }
 
-    fn tailscale_tab(&mut self, status: &api::Status, cx: &mut Context<Self>) -> Div {
-        let tab = div().flex().flex_col().gap_2();
+    fn tailscale_tab(&mut self, status: &api::Status, cx: &mut Context<Self>) -> AnyElement {
         if status.network_error.is_empty() && status.url.starts_with("https://") {
-            return tab
-                .child(words("Viewers on your tailnet go to", QUIET))
-                .child(self.link(&status.url, cx));
+            return column()
+                .child(readable("where", "Viewers on your tailnet go to"))
+                .child(self.link(&status.url))
+                .into_any_element();
         }
         let problem = match status.network_error.as_str() {
             "" => "Tailscale has no address for this computer yet.",
@@ -521,65 +588,87 @@ impl Share {
              tailscale serve).",
             status.name,
         );
-        tab.child(words(problem.to_owned(), 0xf0c674))
-            .child(line().child(
-                button("ai", "Copy a prompt for an AI assistant", false).on_click(cx.listener(
-                    move |this, _, _, cx| {
+        column()
+            .child(
+                InlineNotification::new("tailscale", Status::Warning, "Tailscale needs attention")
+                    .text(problem.to_owned()),
+            )
+            .child(
+                Button::new("ai", "Copy a prompt for an AI assistant")
+                    .kind(ButtonKind::Tertiary)
+                    .icon(CarbonIcon::Copy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
-                        this.note = Some(("Prompt copied.".to_owned(), false));
-                        cx.notify();
-                    },
-                )),
-            ))
+                        this.say(Status::Success, "Prompt copied.".to_owned(), cx);
+                    })),
+            )
+            .into_any_element()
     }
 
-    fn direct_tab(&mut self, status: &api::Status, cx: &mut Context<Self>) -> Div {
+    fn direct_tab(&mut self, status: &api::Status, cx: &mut Context<Self>) -> AnyElement {
         let direct = status.direct.clone().unwrap_or_default();
         let enabled = direct.enabled;
-        let tab = div().flex().flex_col().gap_2().child(
-            checkbox("direct", "Share on the local network or VPN", enabled).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let request = api::DirectRequest {
-                        enabled: Some(!enabled),
-                        ..api::DirectRequest::default()
-                    };
-                    this.set_direct(request, cx);
-                },
-            )),
-        );
-        let tab = tab.children(direct.error.clone().map(|error| words(error, BAD)));
+        let parts = column()
+            .child(
+                Toggle::new("direct", "Share on the local network or VPN")
+                    .on(enabled)
+                    .on_change(cx.processor(|this, on: bool, _, cx| {
+                        let request = api::DirectRequest {
+                            enabled: Some(on),
+                            ..api::DirectRequest::default()
+                        };
+                        this.set_direct(request, cx);
+                    })),
+            )
+            .children(direct.error.clone().map(|error| {
+                InlineNotification::new("direct-error", Status::Error, "Direct sharing failed")
+                    .text(error)
+            }));
         if !enabled {
-            return tab.child(words(
-                "Lets viewers without Tailscale connect, with a token.",
-                QUIET,
-            ));
+            return parts
+                .child(readable(
+                    "what",
+                    "Lets viewers without Tailscale connect, with a token.",
+                ))
+                .into_any_element();
         }
         let port = direct.port;
         let port_line = if self.editing_port {
             line()
-                .child(div().w(px(110.)).child(self.port.clone()))
+                .items_end()
                 .child(
-                    button("save-port", "Save", true)
+                    div()
+                        .w(scaled(160.))
+                        .child(Field::number("Port", &self.port)),
+                )
+                .child(
+                    Button::new("save-port", "Save")
                         .on_click(cx.listener(|this, _, _, cx| this.save_port(cx))),
                 )
-                .child(button("keep-port", "Cancel", false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.editing_port = false;
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    Button::new("keep-port", "Cancel")
+                        .kind(ButtonKind::Ghost)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.editing_port = false;
+                            cx.notify();
+                        })),
+                )
         } else {
-            line().child(format!("Port {port}")).child(
-                button("change-port", "Change", false).on_click(cx.listener(
-                    move |this, _, window: &mut Window, cx| {
-                        this.editing_port = true;
-                        this.port
-                            .update(cx, |field, cx| field.set(port.to_string(), cx));
-                        window.focus(&this.port.focus_handle(cx), cx);
-                        cx.notify();
-                    },
-                )),
-            )
+            line()
+                .child(readable("port", format!("Port {port}")))
+                .child(
+                    Button::new("change-port", "Change port")
+                        .kind(ButtonKind::Ghost)
+                        .size(ControlSize::Small)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.editing_port = true;
+                            this.port.update(cx, |state, cx| {
+                                state.set_value(port.to_string(), window, cx);
+                                state.focus(window, cx);
+                            });
+                            cx.notify();
+                        })),
+                )
         };
         let addresses = self
             .seen
@@ -588,82 +677,127 @@ impl Share {
             .unwrap_or_default();
         let count = addresses.len();
         let url = addresses.get(self.address % count.max(1)).cloned();
-        let tab = tab
-            .child(port_line)
-            .children(url.map(|url| self.link(&url, cx)));
         let others = (count > 1).then(|| {
             let shown = self.address % count + 1;
-            button("next-address", format!("Address {shown} of {count}"), false).on_click(
-                cx.listener(|this, _, _, cx| {
+            Button::new("next-address", format!("Address {shown} of {count}"))
+                .kind(ButtonKind::Ghost)
+                .size(ControlSize::Small)
+                .icon(CarbonIcon::Renew)
+                .on_click(cx.listener(|this, _, _, cx| {
                     this.address = this.address.wrapping_add(1);
                     cx.notify();
-                }),
-            )
+                }))
         });
-        tab.child(
-            line()
-                .children(others)
-                .child(button("rotate", "New token", false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let request = api::DirectRequest {
-                            rotate_token: true,
-                            ..api::DirectRequest::default()
-                        };
-                        this.set_direct(request, cx);
-                    },
-                ))),
-        )
-        .child(words(
-            "Not encrypted: use it only on a network you trust.",
-            QUIET,
-        ))
+        let rotate = Button::new("rotate", "New token")
+            .kind(ButtonKind::DangerTertiary)
+            .size(ControlSize::Small)
+            .on_click(cx.listener(|this, _, window, cx| this.ask_new_token(window, cx)));
+        parts
+            // Before the address, so that it is read before the address is used.
+            .child(InlineNotification::new(
+                "clear-text",
+                Status::Warning,
+                "Not encrypted: use it only on a network you trust.",
+            ))
+            .child(port_line)
+            .children(url.map(|url| self.link(&url)))
+            .child(line().children(others).child(rotate))
+            .into_any_element()
     }
 
-    fn password_lines(&self, cx: &mut Context<Self>) -> Div {
-        let lines = div().flex().flex_col().gap_2();
+    fn access(&self, cx: &mut Context<Self>) -> AnyElement {
         let set = match self.seen.as_ref().map(|seen| &seen.password) {
-            None => return lines,
+            None => return InlineLoading::new("password-loading", "Looking…").into_any_element(),
             Some(Err(why)) => {
-                return lines.child(words(format!("The password file: {why}"), BAD));
+                return InlineNotification::new(
+                    "password-file",
+                    Status::Error,
+                    "The password file cannot be read",
+                )
+                .text(why.clone())
+                .into_any_element();
             }
             Some(Ok(set)) => *set,
         };
-        if self.changing_password {
-            return lines
-                .child(self.password.clone())
-                .child(self.again.clone())
-                .child(
-                    line()
-                        .child(
-                            button("save-password", "Save password", true)
-                                .on_click(cx.listener(|this, _, _, cx| this.save_password(cx))),
-                        )
-                        .child(
-                            button("keep-password", "Cancel", false)
-                                .on_click(cx.listener(|this, _, _, cx| this.forget_typed(cx))),
-                        ),
-                );
-        }
-        let ask = cx.listener(
-            |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx| {
-                this.changing_password = true;
-                window.focus(&this.password.focus_handle(cx), cx);
-                cx.notify();
-            },
-        );
-        let what = match set {
-            true => "Password on",
-            false => "No password",
+        let (icon, what) = if set {
+            (CarbonIcon::Locked, "Password on")
+        } else {
+            (CarbonIcon::Unlocked, "No password")
         };
-        lines.child(
-            line()
-                .child(what)
-                .child(button("password", if set { "Change" } else { "Set" }, false).on_click(ask))
-                .children(set.then(|| {
-                    button("no-password", "Remove", false)
-                        .on_click(cx.listener(|this, _, _, cx| this.remove_password(cx)))
-                })),
-        )
+        line()
+            .gap(scaled(16.))
+            .child(
+                line()
+                    .child(
+                        Icon::new(icon)
+                            .size(scaled(16.))
+                            .text_color(cx.carbon().icon_primary),
+                    )
+                    .child(readable("password-state", what)),
+            )
+            .child(
+                Button::new("password", if set { "Change" } else { "Set a password" })
+                    .kind(ButtonKind::Tertiary)
+                    .size(ControlSize::Small)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_new_password(set, window, cx);
+                    })),
+            )
+            .when(set, |line| {
+                line.child(
+                    Button::new("no-password", "Remove")
+                        .kind(ButtonKind::DangerGhost)
+                        .size(ControlSize::Small)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.ask_remove_password(window, cx);
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The part about how viewers get here, once the host has answered.
+    fn reached(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let status = self.seen.as_ref()?.host.as_ref().ok()?.clone();
+        let chosen = self.tab;
+        let switcher = ContentSwitcher::new("how", "How viewers reach this computer")
+            .size(ControlSize::Small)
+            .option("Tailscale")
+            .option("LAN / VPN")
+            .selected(usize::from(chosen == Tab::Direct))
+            .on_select(cx.processor(|this, index: usize, _, cx| {
+                this.tab = if index == 0 {
+                    Tab::Tailscale
+                } else {
+                    Tab::Direct
+                };
+                this.editing_port = false;
+                cx.notify();
+            }));
+        let body = match chosen {
+            Tab::Tailscale => self.tailscale_tab(&status, cx),
+            Tab::Direct => self.direct_tab(&status, cx),
+        };
+        let viewers = status.sessions.iter().enumerate().map(|(index, session)| {
+            let who = session
+                .client_name
+                .as_deref()
+                .or(session.client_ip.as_deref())
+                .unwrap_or("someone");
+            InlineNotification::new(
+                ("viewer", index),
+                Status::Info,
+                format!("Being viewed by {who}"),
+            )
+        });
+        Some(group(
+            "reach",
+            "How viewers reach it",
+            column()
+                .children(viewers)
+                .child(div().w(scaled(240.)).max_w_full().child(switcher))
+                .child(body),
+        ))
     }
 }
 
@@ -672,62 +806,40 @@ impl Render for Share {
         for old in self.old_codes.drain(..) {
             let _ = window.drop_image(old);
         }
-        let status = self.seen.as_ref().and_then(|seen| seen.host.as_ref().ok());
-        let status = status.cloned();
-        let tabs = status.map(|status| {
-            let chosen = self.tab;
-            let tab = |id: &'static str, name: &'static str, which: Tab| {
-                button(id, name, chosen == which).on_click(cx.listener(move |this, _, _, cx| {
-                    this.tab = which;
-                    this.editing_port = false;
-                    cx.notify();
-                }))
-            };
-            let switch = line()
-                .child(tab("tab-tailscale", "Tailscale", Tab::Tailscale))
-                .child(tab("tab-direct", "LAN / VPN", Tab::Direct));
-            let body = match chosen {
-                Tab::Tailscale => self.tailscale_tab(&status, cx),
-                Tab::Direct => self.direct_tab(&status, cx),
-            };
-            let viewers = status.sessions.iter().map(|session| {
-                let who = session
-                    .client_name
-                    .as_deref()
-                    .or(session.client_ip.as_deref())
-                    .unwrap_or("someone");
-                words(format!("Being viewed by {who}"), 0xf0c674)
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(switch)
-                .child(body)
-                .children(viewers)
-        });
-        let at_login = self.seen.as_ref().map(|seen| seen.at_login);
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_md()
-            .bg(rgb(0x22262f))
-            .child(div().text_lg().child("Share this computer"))
-            .child(self.status_lines(cx))
-            .children(tabs)
-            .child(self.password_lines(cx))
-            .children(at_login.map(|on| {
-                checkbox("at-login", "Start sharing at login", on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_at_login(!on, cx)))
-            }))
-            .children(self.busy.then(|| words("Working…", QUIET)))
-            .children(
-                self.note
-                    .clone()
-                    .map(|(note, bad)| words(note, if bad { BAD } else { QUIET })),
-            )
+        let mut parts: Vec<AnyElement> = vec![heading("Share this computer").into_any_element()];
+        if let Some(problem) = self.problem.clone() {
+            let view = cx.weak_entity();
+            parts.push(
+                InlineNotification::new("problem", Status::Error, "That did not work")
+                    .text(problem)
+                    .on_close(move |_, cx: &mut App| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.problem = None;
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        if self.busy {
+            parts.push(InlineLoading::new("working", "Working…").into_any_element());
+        }
+        let status = self.status(cx);
+        let mut left = vec![group("sharing", "Sharing", status)];
+        left.extend(self.reached(cx));
+        let access = self.access(cx);
+        let mut right = vec![group("access", "Password", access)];
+        if let Some(on) = self.seen.as_ref().map(|seen| seen.at_login) {
+            right.push(group(
+                "login",
+                "When you log in",
+                Toggle::new("at-login", "Start sharing at login")
+                    .on(on)
+                    .on_change(cx.processor(|this, on, _, cx| this.set_at_login(on, cx))),
+            ));
+        }
+        parts.push(columns(window, cx, left, right));
+        div().size_full().child(page("share", window, cx, parts))
     }
 }
 

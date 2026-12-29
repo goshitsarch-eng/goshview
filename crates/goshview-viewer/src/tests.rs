@@ -1,0 +1,712 @@
+//! Tests of the window itself: clicks and keys against a stand-in for this
+//! computer and the network, so that no host, Tailscale or systemd is asked.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use goshui::ActiveCarbon as _;
+use goshui::kit::component::Root;
+use goshui::kit::component::WindowExt as _;
+use goshui::kit::test::{TestQueryExt as _, TestWindowExt as _};
+use goshui::kit::{
+    AppContext as _, Entity, Modifiers, Pixels, Role, Size, TestAppContext, VisualTestContext, px,
+    size,
+};
+use goshui::platform::Store;
+use goshui::theme::CarbonTheme;
+use goshview_client::Host;
+use goshview_client::discover::{Machine, Machines, Unavailable};
+use goshview_proto::api;
+use goshview_proto::input::ViewerMessage;
+use goshview_server::local::Trouble;
+
+use crate::app::{Goshview, Page, Screen, Setup};
+use crate::config::{Config, Recent};
+use crate::connect::{Connected, Dial, Failure};
+use crate::preferences::{self, Preferences};
+use crate::share::Tab;
+use crate::sound::Sound;
+use crate::system::{Snapshot, System};
+use crate::video::Video;
+
+/// What one attempt to connect asked for.
+#[derive(Debug, Clone, PartialEq)]
+struct Asked {
+    origin: String,
+    token: Option<String>,
+    password: Option<String>,
+}
+
+#[derive(Default)]
+struct Fake {
+    machines: Mutex<Option<Machines>>,
+    peers: Mutex<Vec<api::Peer>>,
+    snapshot: Mutex<Option<Snapshot>>,
+    /// The next answers to attempts to connect. None left is a session.
+    refusals: Mutex<VecDeque<Failure>>,
+    dialed: Mutex<Vec<Asked>>,
+    done: Mutex<Vec<String>>,
+}
+
+impl Fake {
+    fn did(&self, what: impl Into<String>) -> Result<(), String> {
+        self.done.lock().unwrap().push(what.into());
+        Ok(())
+    }
+
+    fn done(&self) -> Vec<String> {
+        self.done.lock().unwrap().clone()
+    }
+
+    fn dialed(&self) -> Vec<Asked> {
+        self.dialed.lock().unwrap().clone()
+    }
+}
+
+impl System for Fake {
+    fn machines(&self) -> Result<Machines, Unavailable> {
+        self.machines
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(Unavailable::NotInstalled)
+    }
+
+    fn around(&self) -> Vec<api::Peer> {
+        self.peers.lock().unwrap().clone()
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        self.snapshot.lock().unwrap().clone().unwrap_or(Snapshot {
+            host: Err(Trouble::NotRunning),
+            service: false,
+            at_login: false,
+            password: Ok(false),
+            direct_urls: Vec::new(),
+        })
+    }
+
+    fn start_sharing(&self) -> Result<(), String> {
+        self.did("start")
+    }
+
+    fn stop_sharing(&self) -> Result<(), String> {
+        self.did("stop")
+    }
+
+    fn set_at_login(&self, on: bool) -> Result<(), String> {
+        self.did(format!("at login {on}"))
+    }
+
+    fn set_direct(&self, request: api::DirectRequest) -> Result<(), String> {
+        self.did(format!("direct {request:?}"))
+    }
+
+    fn set_password(&self, password: &str) -> Result<(), String> {
+        self.did(format!("password {password}"))
+    }
+
+    fn clear_password(&self) -> Result<(), String> {
+        self.did("clear password")
+    }
+
+    fn wake(&self, id: &str) -> Result<String, String> {
+        self.did(format!("wake {id}"))?;
+        Ok("the test".into())
+    }
+
+    fn dial(&self, request: Dial) -> Result<Box<Connected>, Failure> {
+        self.dialed.lock().unwrap().push(Asked {
+            origin: request.address.origin(),
+            token: request.address.token.clone(),
+            password: request.password,
+        });
+        if let Some(refusal) = self.refusals.lock().unwrap().pop_front() {
+            return Err(refusal);
+        }
+        let display = |id: &str, name: &str, primary| api::Display {
+            id: id.into(),
+            name: name.into(),
+            primary,
+            ..Default::default()
+        };
+        Ok(Box::new(Connected {
+            host: Arc::new(Host::new(request.address)),
+            call: None,
+            video: Video::start(|_| {}).expect("a thread"),
+            sound: Sound::default(),
+            has_audio: false,
+            name: "den".into(),
+            displays: vec![display("1", "Left", true), display("2", "Right", false)],
+            display_id: "1".into(),
+        }))
+    }
+
+    fn raw_keys(&self) -> bool {
+        false
+    }
+}
+
+/// A folder of a test's own, removed when it ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("goshview-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.0.join("viewer.json")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    fake: &Arc<Fake>,
+    folder: &Folder,
+    start: Option<&str>,
+) -> (Entity<Goshview>, &'a mut VisualTestContext) {
+    cx.update(goshui::init);
+    let store = Store::at(&folder.0);
+    let setup = Setup {
+        system: Arc::clone(fake) as Arc<dyn System>,
+        config_path: Some(folder.config()),
+        preferences: Preferences::load(Some(&store)),
+        store: Some(store),
+        start: start.map(str::to_owned),
+    };
+    let mut view = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let goshview = cx.new(|cx| Goshview::new(setup, window, cx));
+        view = Some(goshview.clone());
+        Root::new(goshview, window, cx)
+    });
+    settle(cx);
+    (view.expect("made with the window"), cx)
+}
+
+/// Lets what an action started finish and be drawn, dialogs that slide in too.
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+}
+
+/// Clicks the control a screen reader calls `label`.
+fn click(cx: &mut VisualTestContext, label: &str) {
+    let middle = cx.update(|window, _| window.find_by_label(label).bounds().center());
+    cx.simulate_click(middle, Modifiers::none());
+    settle(cx);
+}
+
+fn press(cx: &mut VisualTestContext, key: &str) {
+    cx.update(|window, cx| window.press(key, cx));
+    settle(cx);
+}
+
+/// Types into the field that has the focus.
+fn type_in(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| window.input(text, cx));
+    settle(cx);
+}
+
+fn dialog_is_open(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+/// What the address and the token fields hold.
+fn fields(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> (String, String) {
+    view.read_with(cx, |view, cx| {
+        (
+            view.address.read(cx).value().to_string(),
+            view.token.read(cx).value().to_string(),
+        )
+    })
+}
+
+fn in_session(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> bool {
+    view.read_with(cx, |view, _| matches!(view.screen, Screen::Session(_)))
+}
+
+fn page(cx: &mut VisualTestContext, view: &Entity<Goshview>) -> Page {
+    view.read_with(cx, |view, _| view.page)
+}
+
+fn remember(folder: &Folder, address: &str, token: &str) {
+    let mut config = Config::load(Some(&folder.config()));
+    config.remember(Recent {
+        address: address.into(),
+        token: Some(token.into()),
+    });
+    config.save(&folder.config()).unwrap();
+}
+
+fn den() -> Machines {
+    Machines {
+        found: vec![Machine {
+            name: "den".into(),
+            address: "https://den.example.ts.net".into(),
+            os: "linux".into(),
+            viewing: false,
+        }],
+        asked: 1,
+    }
+}
+
+fn sharing(password: bool) -> Snapshot {
+    Snapshot {
+        host: Ok(api::Status {
+            name: "study".into(),
+            url: "https://study.example.ts.net".into(),
+            displays: vec![api::Display::default()],
+            direct: Some(api::DirectStatus {
+                enabled: true,
+                port: 7444,
+                token: "TOKEN1".into(),
+                error: None,
+            }),
+            ..Default::default()
+        }),
+        service: true,
+        at_login: false,
+        password: Ok(password),
+        direct_urls: vec!["http://192.0.2.7:7444/t/TOKEN1".into()],
+    }
+}
+
+#[goshui::kit::test]
+fn shortcuts_and_the_navigation_move_between_pages(cx: &mut TestAppContext) {
+    let folder = Folder::new("pages");
+    let (view, cx) = open(cx, &Arc::default(), &folder, None);
+    assert_eq!(page(cx, &view), Page::Computers);
+    cx.simulate_keystrokes("secondary-2");
+    assert_eq!(page(cx, &view), Page::Sharing);
+    cx.simulate_keystrokes("secondary-,");
+    assert_eq!(page(cx, &view), Page::Settings);
+    cx.simulate_keystrokes("secondary-1");
+    assert_eq!(page(cx, &view), Page::Computers);
+    settle(cx);
+    click(cx, "Settings");
+    assert_eq!(page(cx, &view), Page::Settings);
+}
+
+#[goshui::kit::test]
+fn a_theme_chosen_is_applied_at_once_and_returns(cx: &mut TestAppContext) {
+    let folder = Folder::new("theme");
+    let (_, cx) = open(cx, &Arc::default(), &folder, None);
+    cx.simulate_keystrokes("secondary-,");
+    settle(cx);
+    click(cx, "Dark");
+    assert_eq!(cx.read(|cx| cx.carbon().theme()), CarbonTheme::G100);
+    click(cx, "Gray 90");
+    assert_eq!(cx.read(|cx| cx.carbon().theme()), CarbonTheme::G90);
+    click(cx, "Light");
+    assert_eq!(cx.read(|cx| cx.carbon().theme()), CarbonTheme::G10);
+    click(cx, "Dark");
+    cx.quit();
+
+    let stored: Preferences = Store::at(&folder.0)
+        .load(preferences::NAME)
+        .unwrap()
+        .expect("nothing was saved");
+    assert_eq!(stored.dark(), CarbonTheme::G90);
+    assert_eq!(stored.mode(), preferences::Mode::Dark);
+}
+
+#[goshui::kit::test]
+fn zooming_changes_the_scale(cx: &mut TestAppContext) {
+    let folder = Folder::new("zoom");
+    let (view, cx) = open(cx, &Arc::default(), &folder, None);
+    let scale =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.preferences.display.scale);
+    cx.simulate_keystrokes("secondary-=");
+    assert_eq!(scale(cx), 1.25);
+    cx.simulate_keystrokes("secondary-- secondary--");
+    assert_eq!(scale(cx), 0.9);
+    cx.simulate_keystrokes("secondary-0");
+    assert_eq!(scale(cx), 1.0);
+}
+
+#[goshui::kit::test]
+fn a_machine_found_connects_when_pressed(cx: &mut TestAppContext) {
+    let folder = Folder::new("machine");
+    let fake = Arc::new(Fake::default());
+    *fake.machines.lock().unwrap() = Some(den());
+    fake.refusals.lock().unwrap().push_back(Failure {
+        message: "The host did not answer".into(),
+        ..Failure::default()
+    });
+    let (view, cx) = open(cx, &fake, &folder, None);
+    click(cx, "Connect to den");
+    assert_eq!(fake.dialed()[0].origin, "https://den.example.ts.net:7443");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.problem.as_deref(), Some("The host did not answer"));
+        assert!(matches!(view.screen, Screen::Choose));
+    });
+
+    click(cx, "Connect to den");
+    assert!(in_session(cx, &view));
+    // Remembered for next time.
+    let config = Config::load(Some(&folder.config()));
+    assert_eq!(config.recent[0].address, "https://den.example.ts.net:7443");
+}
+
+#[goshui::kit::test]
+fn a_password_is_asked_for_and_a_wrong_saved_one_forgotten(cx: &mut TestAppContext) {
+    let folder = Folder::new("password");
+    let mut config = Config::load(Some(&folder.config()));
+    config
+        .passwords
+        .insert("http://192.0.2.9:7444".into(), "old".into());
+    config.save(&folder.config()).unwrap();
+    let fake = Arc::new(Fake::default());
+    fake.refusals.lock().unwrap().push_back(Failure {
+        message: "Wrong password".into(),
+        needs_password: true,
+        wrong_password: true,
+        ..Failure::default()
+    });
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    assert_eq!(fake.dialed()[0].password.as_deref(), Some("old"));
+    assert!(dialog_is_open(cx));
+    assert!(Config::load(Some(&folder.config())).passwords.is_empty());
+
+    type_in(cx, "hunter2");
+    press(cx, "enter");
+    assert_eq!(fake.dialed()[1].password.as_deref(), Some("hunter2"));
+    assert!(in_session(cx, &view));
+}
+
+#[goshui::kit::test]
+fn a_password_typed_for_one_host_is_not_sent_to_another(cx: &mut TestAppContext) {
+    let folder = Folder::new("other-host");
+    let fake = Arc::new(Fake::default());
+    fake.refusals.lock().unwrap().push_back(Failure {
+        message: "A password is needed".into(),
+        needs_password: true,
+        ..Failure::default()
+    });
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    type_in(cx, "secret");
+    press(cx, "escape");
+    assert!(!dialog_is_open(cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.connect_to("http://192.0.2.10:7444".into(), None, window, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(fake.dialed()[1].password, None);
+}
+
+/// The token field is filled in for the host used last. It went along to any
+/// other address that was typed.
+#[goshui::kit::test]
+fn a_token_is_not_carried_to_another_host(cx: &mut TestAppContext) {
+    let folder = Folder::new("token");
+    remember(&folder, "http://192.0.2.1:7444", "THEIRS");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, None);
+    assert_eq!(fields(cx, &view).1, "THEIRS");
+
+    // The address has the focus at start, and another is typed over it.
+    press(cx, "secondary-a");
+    type_in(cx, "192.0.2.2");
+    assert_eq!(fields(cx, &view), ("192.0.2.2".into(), String::new()));
+    press(cx, "enter");
+    assert_eq!(fake.dialed()[0].token, None);
+}
+
+#[goshui::kit::test]
+fn an_address_on_the_command_line_takes_no_saved_token(cx: &mut TestAppContext) {
+    let folder = Folder::new("start");
+    remember(&folder, "http://192.0.2.1:7444", "THEIRS");
+    let fake = Arc::new(Fake::default());
+    let (_, _) = open(cx, &fake, &folder, Some("http://192.0.2.2:7444"));
+    assert_eq!(fake.dialed()[0].token, None);
+}
+
+#[goshui::kit::test]
+fn every_key_of_a_session_is_the_hosts(cx: &mut TestAppContext) {
+    let folder = Folder::new("keys");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    assert!(in_session(cx, &view));
+
+    // Elsewhere these move the focus, press a button, turn pages and zoom.
+    cx.simulate_keystrokes("tab enter secondary-2 secondary-= escape");
+    settle(cx);
+    assert!(in_session(cx, &view));
+    assert_eq!(page(cx, &view), Page::Computers);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.preferences.display.scale, 1.0);
+    });
+    let sent: Vec<String> = view.update(cx, |view, _| {
+        let session = view.session().expect("in a session");
+        session
+            .held
+            .release()
+            .into_iter()
+            .filter_map(|message| match message {
+                ViewerMessage::Key { code, .. } => Some(code),
+                _ => None,
+            })
+            .collect()
+    });
+    for code in ["Tab", "Enter", "Digit2", "Equal", "Escape"] {
+        assert!(sent.iter().any(|c| c == code), "{code} not in {sent:?}");
+    }
+
+    cx.simulate_keystrokes("ctrl-alt-shift-q");
+    settle(cx);
+    assert!(!in_session(cx, &view));
+    // Back with the address ready, so that Enter connects again.
+    press(cx, "enter");
+    assert!(in_session(cx, &view));
+    assert_eq!(fake.dialed().len(), 2);
+}
+
+#[goshui::kit::test]
+fn the_header_leaves_a_session(cx: &mut TestAppContext) {
+    let folder = Folder::new("header");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    click(cx, "Disconnect");
+    assert!(!in_session(cx, &view));
+}
+
+#[goshui::kit::test]
+fn sharing_is_started_and_what_cannot_be_undone_asks_first(cx: &mut TestAppContext) {
+    let folder = Folder::new("sharing");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_keystrokes("secondary-2");
+    settle(cx);
+    click(cx, "Start sharing");
+    assert_eq!(fake.done(), ["start"]);
+
+    *fake.snapshot.lock().unwrap() = Some(sharing(true));
+    cx.executor().advance_clock(Duration::from_secs(4));
+    settle(cx);
+    click(cx, "Remove");
+    assert!(dialog_is_open(cx));
+    assert_eq!(fake.done(), ["start"], "removed without asking");
+    press(cx, "escape");
+    assert!(!dialog_is_open(cx));
+    assert_eq!(fake.done(), ["start"]);
+
+    let share = view.read_with(cx, |view, _| view.share.clone());
+    share.update(cx, |share, cx| {
+        share.tab = Tab::Direct;
+        cx.notify();
+    });
+    settle(cx);
+    click(cx, "New token");
+    assert!(dialog_is_open(cx));
+    assert_eq!(fake.done(), ["start"], "a new token without asking");
+}
+
+#[goshui::kit::test]
+fn two_passwords_that_differ_are_not_set(cx: &mut TestAppContext) {
+    let folder = Folder::new("set-password");
+    let fake = Arc::new(Fake::default());
+    let (_, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_keystrokes("secondary-2");
+    settle(cx);
+    click(cx, "Set a password");
+    type_in(cx, "one");
+    // Past the first field's button that shows what was typed.
+    press(cx, "tab");
+    press(cx, "tab");
+    type_in(cx, "two");
+    press(cx, "enter");
+    assert!(dialog_is_open(cx));
+    assert!(fake.done().is_empty());
+
+    press(cx, "secondary-a");
+    type_in(cx, "one");
+    press(cx, "enter");
+    assert!(!dialog_is_open(cx));
+    assert_eq!(fake.done(), ["password one"]);
+}
+
+#[goshui::kit::test]
+fn a_sleeping_computer_is_woken(cx: &mut TestAppContext) {
+    let folder = Folder::new("wake");
+    let fake = Arc::new(Fake::default());
+    *fake.machines.lock().unwrap() = Some(Machines::default());
+    *fake.peers.lock().unwrap() = vec![api::Peer {
+        id: "n1".into(),
+        name: "loft".into(),
+        can_wake: true,
+        ..Default::default()
+    }];
+    let (_, cx) = open(cx, &fake, &folder, None);
+    click(cx, "Wake");
+    assert_eq!(fake.done(), ["wake n1"]);
+}
+
+/// The smallest window the application allows.
+fn smallest() -> Size<Pixels> {
+    size(px(360.), px(320.))
+}
+
+/// Every button that is drawn lies within the window's width, so that none can
+/// only be reached by a window that is wider.
+fn buttons_fit(cx: &mut VisualTestContext, width: Pixels, place: &str) {
+    let buttons = cx.update(|window, _| window.find_all_by_role(Role::Button));
+    assert!(!buttons.is_empty(), "no buttons on {place}");
+    for button in buttons.iter().filter(|button| button.visible()) {
+        assert!(
+            button.label().is_some_and(|label| !label.trim().is_empty()),
+            "a button on {place} has no name for a screen reader: {:?}",
+            button.path()
+        );
+        let right = button.bounds().bottom_right().x;
+        assert!(
+            right <= width + px(1.),
+            "{:?} on {place} ends at {right:?}, past {width:?}",
+            button.label()
+        );
+    }
+}
+
+#[goshui::kit::test]
+fn every_page_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let folder = Folder::new("small");
+    let fake = Arc::new(Fake::default());
+    *fake.machines.lock().unwrap() = Some(den());
+    *fake.snapshot.lock().unwrap() = Some(sharing(true));
+    let (view, cx) = open(cx, &fake, &folder, None);
+    // With the tree a screen reader gets, which refuses two elements with one id.
+    cx.simulate_accessibility_activation();
+    for scale in [1.0, 2.0] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.prefer(|p| p.display.scale = scale, window, cx);
+            });
+        });
+        cx.simulate_resize(smallest());
+        for (keys, place) in [
+            ("secondary-1", "computers"),
+            ("secondary-2", "sharing"),
+            ("secondary-,", "settings"),
+        ] {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+            buttons_fit(cx, smallest().width, &format!("{place} at {scale}"));
+        }
+    }
+}
+
+#[goshui::kit::test]
+fn the_header_of_a_session_fits_any_width(cx: &mut TestAppContext) {
+    let folder = Folder::new("small-session");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    assert!(in_session(cx, &view));
+    for width in [360., 439., 440., 639., 640., 1099., 1100., 1280., 1600.] {
+        cx.simulate_resize(size(px(width), px(500.)));
+        settle(cx);
+        buttons_fit(cx, px(width), &format!("a session {width} wide"));
+    }
+}
+
+#[goshui::kit::test]
+fn a_narrow_header_keeps_its_other_controls_in_a_menu(cx: &mut TestAppContext) {
+    let folder = Folder::new("folded");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(360.), px(500.)));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find_by_label("Full screen").is_none()));
+    click(cx, "More actions");
+    // Past the two displays to "Send clipboard", with nothing to send.
+    for _ in 0..3 {
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    let notice = view.update(cx, |view, _| {
+        let session = view.session().expect("in a session");
+        session.notice.as_ref().map(|(notice, _)| notice.clone())
+    });
+    assert_eq!(notice.as_deref(), Some("Your clipboard has no text"));
+
+    // Once the menu is gone the keys are the host's again, and the ones that
+    // worked the menu never were.
+    let held = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.session().expect("in a session").held.release().len()
+        })
+    };
+    assert_eq!(held(cx), 0);
+    cx.simulate_keystrokes("a");
+    assert_eq!(held(cx), 1);
+}
+
+#[goshui::kit::test]
+fn a_menu_open_in_a_session_takes_the_keys(cx: &mut TestAppContext) {
+    let folder = Folder::new("menu-keys");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.9:7444"));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(700.), px(500.)));
+    settle(cx);
+    click(cx, "Display of the host");
+    cx.simulate_keystrokes("down escape");
+    settle(cx);
+    // Nothing was sent for them, neither pressed nor still held.
+    let held = view.update(cx, |view, _| {
+        view.session().expect("in a session").held.release().len()
+    });
+    assert_eq!(held, 0);
+    assert!(in_session(cx, &view));
+    // Escape closed the menu, so the next key is the host's.
+    cx.simulate_keystrokes("a");
+    let held = view.update(cx, |view, _| {
+        view.session().expect("in a session").held.release().len()
+    });
+    assert_eq!(held, 1);
+}
+
+#[goshui::kit::test]
+fn a_machine_is_reached_and_pressed_without_the_mouse(cx: &mut TestAppContext) {
+    let folder = Folder::new("keyboard-only");
+    let fake = Arc::new(Fake::default());
+    *fake.machines.lock().unwrap() = Some(den());
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let on_the_machine = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .try_find_by_label("Connect to den")
+                .is_some_and(|row| row.focused() == Some(true))
+        })
+    };
+    let mut tabs = 0;
+    while !on_the_machine(cx) {
+        tabs += 1;
+        assert!(tabs < 20, "Tab does not reach the machine");
+        press(cx, "tab");
+    }
+    press(cx, "enter");
+    assert!(in_session(cx, &view));
+}
