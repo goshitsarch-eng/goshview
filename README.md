@@ -121,9 +121,9 @@ xdg-desktop-portal, xdg-desktop-portal-wlr and gdbus.
 
 `linux/`, `macos/`, `windows/`, `tailrtc/`, `shared/`, `web/`, `scripts/` and
 `tests/` are TailRemote's original code, kept for reference until it is replaced.
-Their documents, and `SECURITY.md`, `SKILL.md` and `CHANGELOG.md`, describe
-TailRemote rather than goshview. Do not send reports about goshview to the
-addresses in them.
+Their documents, and `SKILL.md` and `CHANGELOG.md`, describe TailRemote rather
+than goshview. Do not send reports about goshview to the addresses in them; see
+[SECURITY.md](SECURITY.md).
 
 ## License
 
