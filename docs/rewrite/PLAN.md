@@ -1,7 +1,8 @@
 # goshview rewrite plan
 
 goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote)
-(AGPL-3.0, by Lewis Orton), rewritten in Rust with [GPUI](https://gpui.rs).
+(AGPL-3.0, by Lewis Orton), rewritten in Rust with [GPUI](https://gpui.rs). Its
+window is built with GoshUI-GPUI.
 
 ## Decisions
 
@@ -10,7 +11,7 @@ goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote)
 | Platforms | Linux, macOS and Windows hosts |
 | Viewer | A native GPUI viewer replaces the browser viewer. Phones and tablets are no longer supported. |
 | WebRTC | TailRTC is ported to Rust by hand, before the hosts |
-| Toolchain | Rust 1.101.0, edition 2024, GPUI 0.3 |
+| Toolchain | Rust 1.101.0, edition 2024, GoshUI-GPUI 1.0.0 (GPUI Kit 1.1.0, GPUI 0.3) |
 | License | AGPL-3.0, inherited from TailRemote |
 
 ## Consequences of a native viewer
@@ -66,6 +67,11 @@ tree as the reference until the Rust replacement for it is proven.
   command line with the troubleshooting prompt (it is copied instead) and the
   XDG autostart fallback for systems without systemd.
 
+- The window was rebuilt on GoshUI-GPUI on 2026-12-29: see
+  [the report](../MODERNIZATION-REPORT.md). GoshUI-GPUI is private and not
+  licensed for redistribution, so builds of the window cannot be handed out
+  until that changes. Settle it before stage 7's packaging.
+
 - Stage 4: the viewer (`goshview`) lists the machines on the tailnet that run a
   host (`goshview --list` prints them), connects on a click, shows the host's picture, plays
   its sound, sends pointer and keys, switches displays and passes clipboard
@@ -105,7 +111,8 @@ Not yet done in the viewer:
   Virtual keyboards with keymaps of their own would send wrong keys anywhere.
 - Text from input methods, pointer lock, and file transfer.
 - Hiding the local pointer: GPUI has no such cursor style.
-- It has not run on KDE, and on GNOME it has no title bar of its own.
+- It has not run on KDE. Since the rebuild it has not run on a real GNOME
+  session either, only in a headless mutter.
 
 Tokens of remembered hosts are kept unencrypted in
 `~/.config/goshview/viewer.json`, readable by its owner only.
@@ -132,7 +139,13 @@ Not yet done in the engine:
 
 ## Viewer findings
 
-About GPUI 0.3:
+About GoshUI-GPUI 1.0.0 and GPUI 0.3:
+
+- GoshUI's menus have the key context `GoshMenu`. A session intercepts every
+  keystroke, so it has to stand back while one is open.
+- A `Header` that is a title bar keeps its end controls and cuts its start. On
+  GNOME the window's own buttons take about 100 px of it.
+- A `ContentSwitcher` fills the width it is given; give it one.
 
 - Video can be shown by painting a new `RenderImage` (B, G, R, A) per frame
   and releasing the previous one with `Window::drop_image`.

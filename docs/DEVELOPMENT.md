@@ -1,4 +1,57 @@
-# Development, Packaging & Testing
+# Working on goshview
+
+The rules for changing the interface are in [AGENTS.md](../AGENTS.md). What to
+install and how to get at GoshUI-GPUI is in the [README](../README.md#build).
+
+## How the window is put together
+
+`crates/goshview-viewer` is a library (the window) and a small program
+(`main.rs`) that runs it against this computer.
+
+| File | What is in it |
+| :--- | :--- |
+| `app.rs` | The window: navigation, commands, connecting, settings kept |
+| `computers.rs`, `share.rs`, `settings.rs` | The three pages |
+| `session.rs` | Viewing a computer: header, picture, pointer and keys |
+| `system.rs` | Everything outside the window, behind one trait |
+| `connect.rs`, `video.rs`, `sound.rs`, `input.rs`, `keyboard.rs` | The session's workings |
+| `preferences.rs`, `config.rs` | `window.json` and `viewer.json` |
+
+## Looking at it without a network
+
+```sh
+cargo run -p goshview-viewer --example demo -- --dir /tmp/goshview-demo
+```
+
+The computers are invented and nothing on this one is asked or changed.
+`reading-room` asks for a password, `media-shelf` starts a session that never
+gets a picture, and the rest refuse. The screenshots in `docs/screenshots/` of
+everything but a session come from it.
+
+## Tests
+
+`cargo test --workspace` covers the window with GPUI's test platform: clicks and
+keys against a stand-in `System`, with no compositor. `tools/test.sh` adds the
+tests that need a compositor and the end to end test.
+
+What the test platform cannot show, look at:
+
+- **Headless sway** (`tools/headless.sh`, capture with `grim`). A window started
+  after a virtual keyboard has come and gone in that session panics inside
+  GPUI 0.3, so start the window first.
+- **Headless mutter** (`mutter --headless --virtual-monitor 1920x1080`), for
+  GNOME: it is where the window draws its own title bar buttons. Give it a
+  D-Bus session, PipeWire and runtime directory of its own.
+
+## Dependencies
+
+`deny.toml` lists the licences and sources allowed. CI
+(`.github/workflows/rust.yml`) needs a repository secret `GOSHUI_TOKEN`, a token
+that can read GoshUI-GPUI's contents.
+
+---
+
+# TailRemote's development guide
 
 This document covers building TailRemote from source, signing/notarizing macOS releases, and running end-to-end tests.
 

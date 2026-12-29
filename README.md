@@ -1,7 +1,8 @@
 # goshview
 
-A remote desktop written in Rust, with a native viewer built on
-[GPUI](https://gpui.rs).
+A remote desktop written in Rust, with a native window built with GoshUI-GPUI
+1.0.0 on [GPUI](https://gpui.rs): IBM's Carbon design, light and dark, on your
+own network.
 
 goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote) by
 Lewis Orton, rewritten in Rust. It speaks TailRemote's protocol, so its viewer
@@ -13,6 +14,23 @@ network mode takes only a passcode it generates. See [Password](#password).
 
 **This is early, unfinished software.** It has been built and tried on Linux
 (Fedora 45, aarch64) only.
+
+**You cannot build the window without access to GoshUI-GPUI**, a private
+repository with no public licence. See [Build](#build).
+
+## Screenshots
+
+| Light | Dark |
+| :---: | :---: |
+| ![The computers found on the network, light](docs/screenshots/main-light.png) | ![The computers found on the network, dark](docs/screenshots/main-dark.png) |
+| ![Viewing another computer, light](docs/screenshots/session-light.png) | ![Viewing another computer, dark](docs/screenshots/session-dark.png) |
+| ![Sharing this computer, light](docs/screenshots/sharing-light.png) | ![Sharing this computer, dark](docs/screenshots/sharing-dark.png) |
+| ![Settings, light](docs/screenshots/settings-light.png) | ![Settings, dark](docs/screenshots/settings-dark.png) |
+| ![A host asking for its password, light](docs/screenshots/password-light.png) | ![A host asking for its password, dark](docs/screenshots/password-dark.png) |
+
+Taken from the running window in a headless desktop. The computers listed are
+invented (`cargo run -p goshview-viewer --example demo`); the session is a real
+one, with a throwaway host on the same machine.
 
 ## What there is
 
@@ -32,7 +50,27 @@ answer, and can wake sleeping ones.
 
 The same window shares this computer, as TailRemote's does: start and stop the
 host, start it at login, copy its address or scan it as a QR code, share on the
-local network with a token, set a password, and see who is connected.
+local network with a token, set a password, and see who is connected. Making a
+new token and removing a password ask first.
+
+### Appearance and keyboard
+
+Settings holds the theme (follow the system, light or dark), which of Carbon's
+six themes each uses, high contrast, three densities, an interface scale from
+75% to 300%, reduced motion and whether sessions play sound. They apply at once
+and are remembered, as is the window's size.
+
+| Keys | What they do |
+| :--- | :--- |
+| Ctrl+K | List every command |
+| Ctrl+1, Ctrl+2, Ctrl+, | Computers, Share this computer, Settings |
+| Ctrl+R | Look for computers again |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Larger, smaller, usual size |
+| Ctrl+Q | Quit |
+
+**While viewing, every key goes to the other computer**, those above too.
+Ctrl+Alt+Shift+Q disconnects and Ctrl+Alt+Shift+F switches full screen. While a
+menu of the window is open, the keys work the menu.
 
 What has been tried so far:
 
@@ -54,9 +92,10 @@ session**, and Hyprland support has only met a stand-in.
 - Host: no file transfer, hardware video encoding, H.265 or HDR. No clipboard on
   GNOME. Rotated displays arrive sideways.
 - Viewer: shortcuts your desktop keeps for itself (Super, Alt+Tab) are not sent
-  on. It has no title bar on GNOME (Super+drag moves it, Alt+F4 closes it).
-  It has never been compiled for macOS or Windows. Decoding video on the GPU has
-  only been tried on an Apple M5.
+  on. It has never been compiled for macOS or Windows. Decoding video on the GPU
+  has only been tried on an Apple M5.
+- The window has not been tried with a screen reader, and on GNOME only in a
+  headless mutter, not in a real desktop session since it was rebuilt.
 - TailRemote's in-app updates and Omarchy theming.
 - Waking and starting at login have only been tried against stand-ins: no
   sleeping computer has been woken, and no real login has started the host.
@@ -92,8 +131,8 @@ Close numbers or not, goshview at least has [passwords](#password).
 | Memory, still picture | 63 MB | 63 MB |
 | Memory, nobody connected | 5 MB | 10 MB |
 
-How this was measured, on 2026-12-29, before passwords, Wake-on-LAN and the
-window for sharing were added:
+How this was measured, on 2026-12-29, before passwords, Wake-on-LAN, the window
+for sharing and the move to GoshUI:
 
 - A MacBook Air (M5) running Fedora 45. Each figure is the median of three
   30-second runs, except memory with nobody connected, the median of six.
@@ -117,6 +156,26 @@ What these figures do not show:
   where it supports it, which `goshview-host` cannot.
 - TailRemote's macOS and Windows hosts were not measured.
 
+### The window before and after GoshUI
+
+The window sitting idle, before it was rebuilt on GoshUI-GPUI and after, on the
+same machine. Averages; the figures vary from run to run and are rough.
+
+| | Before | With GoshUI |
+| :--- | ---: | ---: |
+| Start until the window is up | 199 ms | 207 ms |
+| Memory, drawing with the GPU | 92 MB | 84 MB |
+| Memory, drawing in software | 180 MB | 186 MB |
+| CPU, drawing with the GPU | 0.1% | 0.1% |
+| CPU, drawing in software | 0.8% | 0.6% |
+| Graphics buffers | 24 MB | 25 MB |
+| Size of the `goshview` program | 25 MB | 39 MB |
+| Clean release build of it | 2 min 15 s | 5 min 8 s |
+
+Memory is where single runs differ most: 47 to 104 MB with the GPU, and 113 to
+235 MB in software. The program is bigger and slower to build, mostly from the
+fonts, icons and controls that come with GoshUI.
+
 ## Before you share a computer
 
 - `goshview-host` **does not notice a locked screen**, so it does not turn
@@ -134,16 +193,30 @@ What these figures do not show:
 
 ## Build
 
-You need Rust 1.101.0 (rustup picks it up from `rust-toolchain.toml`), a C
-compiler and some headers. These Fedora packages were present where it is built;
-a clean system has not been tried.
+You need:
+
+- Rust 1.101.0 (rustup picks it up from `rust-toolchain.toml`)
+- **read access to
+  [GoshUI-GPUI](https://github.com/goshitsarch-eng/GoshUI-GPUI)**, which is
+  private. Cargo fetches its tag `v1.0.0`. Without access nothing in this
+  repository builds, the host included, because Cargo resolves the whole
+  workspace first.
+- a C compiler and some headers. On Fedora 45, these were enough in a new
+  container:
 
 ```sh
-sudo dnf install gcc clang cmake pkgconf wayland-devel libxkbcommon-devel \
-    libxkbcommon-x11-devel libxcb-devel openssl-devel pipewire-devel \
-    fontconfig-devel freetype-devel alsa-lib-devel vulkan-loader-devel
-cargo build --release
+sudo dnf install git gcc gcc-c++ clang cmake pkgconf-pkg-config wayland-devel \
+    libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel openssl-devel \
+    pipewire-devel fontconfig-devel freetype-devel alsa-lib-devel \
+    vulkan-loader-devel openh264
+
+# Let Cargo use git's credentials, for the private repository.
+gh auth setup-git
+CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release
 ```
+
+GoshUI-GPUI's licence grants nobody the right to redistribute it, so **do not
+hand out a built `goshview`** until it has a licence compatible with the AGPL.
 
 Running it needs:
 
@@ -211,6 +284,18 @@ only to a host that asks, so it connects to TailRemote hosts as before. TailRemo
 hosts cannot be given a password this way, and TailRemote's own viewers cannot
 give one.
 
+## Configuration
+
+Everything is in `~/.config/goshview/`:
+
+| File | What it holds |
+| :--- | :--- |
+| `viewer.json` | Hosts you have connected to, their tokens and passwords, and whether sessions play sound |
+| `window.json` | The window's theme, density, scale, size and place |
+| `settings.json` | The host's settings; change them with the window or `goshview-host` |
+
+`viewer.json` from before the move to GoshUI is read as it is.
+
 ## Test
 
 ```sh
@@ -226,7 +311,7 @@ skip where VA-API cannot decode, unless `GOSHVIEW_REQUIRE_VAAPI=1` is set.
 
 | Path | What it holds |
 | :--- | :--- |
-| `crates/goshview-viewer` | The viewer |
+| `crates/goshview-viewer` | The window: viewing and sharing |
 | `crates/goshview-client` | Finding and connecting to hosts |
 | `crates/goshview-host` | The Linux host |
 | `crates/goshview-server` | The host's signaling and access control |
@@ -235,6 +320,8 @@ skip where VA-API cannot decode, unless `GOSHVIEW_REQUIRE_VAAPI=1` is set.
 | `crates/goshview-capture`, `-portal`, `-input` | Screen capture and input |
 | `crates/goshview-audio`, `-codec`, `-opus`, `-media` | Sound and video |
 | [`docs/rewrite/PLAN.md`](docs/rewrite/PLAN.md) | The plan and where it stands |
+| [`docs/MODERNIZATION-REPORT.md`](docs/MODERNIZATION-REPORT.md) | The move to GoshUI: what changed, what was tested |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md), [`AGENTS.md`](AGENTS.md) | Working on the code |
 
 `linux/`, `macos/`, `windows/`, `tailrtc/`, `shared/`, `web/`, `scripts/` and
 `tests/` are TailRemote's original code, kept for reference until it is replaced.

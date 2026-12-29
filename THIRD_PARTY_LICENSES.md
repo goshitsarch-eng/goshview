@@ -1,6 +1,28 @@
 # Third-Party Licenses
 
-TailRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
+goshview and TailRemote are licensed under the **GNU Affero General Public
+License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
+
+## The Rust programs (`crates/`)
+
+| Component | Used by | License | Source |
+|---|---|---|---|
+| **GoshUI-GPUI** 1.0.0 | Window | **Private; no public license** (see below) | `goshitsarch-eng/GoshUI-GPUI` |
+| **Carbon Design System** colors, type and icons, through GoshUI-GPUI | Window | Apache-2.0, Copyright IBM Corp. | https://github.com/carbon-design-system/carbon |
+| **IBM Plex** fonts, built into the window through GoshUI-GPUI | Window | SIL OFL 1.1, Copyright IBM Corp., Reserved Font Name "Plex" | https://github.com/IBM/plex |
+| **GPUI** 0.3 | Window | Apache-2.0 | https://github.com/zed-industries/zed |
+| **GPUI Kit** 1.1.0 | Window | Apache-2.0 | https://crates.io/crates/gpui-kit |
+| **OpenH264**, loaded from the system when run, not built in | Window, host | BSD-2-Clause | https://github.com/cisco/openh264 |
+
+The other Rust dependencies are under permissive licences or MPL-2.0.
+`cargo deny check licenses` lists and checks them against [deny.toml](deny.toml).
+
+**GoshUI-GPUI is not open source.** Its licence grants no public permission to
+use or redistribute it, so a build of the `goshview` window must not be handed
+out to others until it has a licence compatible with the AGPL. `goshview-host`
+does not use it. No GoshUI-GPUI source is part of this repository.
+
+## TailRemote's original code
 
 TailRemote links against the following third-party open-source library:
 
@@ -16,7 +38,7 @@ TailRemote links against the following third-party open-source library:
 
 ### Opus / RFC 6716 BSD-3-Clause License Notice
 
-`shared/TailOpus.c` incorporates CELT reference tables and range-coding / bit-allocation algorithms derived from Opus / RFC 6716:
+`shared/TailOpus.c`, and its Rust port in `crates/goshview-opus`, incorporate CELT reference tables and range-coding / bit-allocation algorithms derived from Opus / RFC 6716:
 
 ```text
 Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic,
