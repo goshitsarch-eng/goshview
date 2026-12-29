@@ -18,7 +18,7 @@ use goshview_server::backend::{
 };
 use goshview_server::{Backend, CloseReason, Error, ServerHandle, Session};
 
-use crate::fit::{h264_limits, hevc_limits};
+use crate::fit::{EncoderSizes, h264_limits, hevc_limits};
 use crate::pipeline::{Media, MediaSession, SessionNotice, StreamChange, StreamSettings};
 
 const MIN_BITRATE_BPS: u32 = 300_000;
@@ -34,6 +34,13 @@ pub trait Desktop: Send + Sync + 'static {
     /// Capture, encoding, sound and input for a session starting on
     /// `display_id`.
     fn media(&self, display_id: &str) -> Media;
+
+    /// The pictures this host's encoder takes for `codec`, if it has bounds
+    /// of its own. Sessions keep within them.
+    fn encoder_sizes(&self, codec: VideoCodec) -> Option<EncoderSizes> {
+        let _ = codec;
+        None
+    }
 
     fn create_virtual_display(&self, size: VirtualDisplaySize) -> Result<api::Display, Error> {
         let _ = size;
@@ -111,6 +118,11 @@ impl<D: Desktop> HostBackend<D> {
                 hevc_limits(&negotiated.fmtp, offer.hevc_level.unwrap_or(0))
             }
             _ => return Err(Error::negotiation("no codec both sides support")),
+        };
+        // The encoder may take less than the viewer's decoder does.
+        let limits = match self.desktop.encoder_sizes(negotiated.codec) {
+            Some(sizes) => limits.within(&sizes),
+            None => limits,
         };
         let settings = StreamSettings {
             display_id: offer.display.id.clone(),

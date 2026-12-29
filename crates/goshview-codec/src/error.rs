@@ -17,13 +17,14 @@ pub enum EncodeError {
     Frame(FrameError),
     /// The codec library returned `code`.
     Library { operation: &'static str, code: i32 },
+    /// What a hardware encoder made cannot be sent.
+    Output(&'static str),
 }
 
 impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported(why) => f.write_str(why),
-            Self::Start(why) => f.write_str(why),
+            Self::Unsupported(why) | Self::Start(why) | Self::Output(why) => f.write_str(why),
             Self::NoBackend(tried) => {
                 f.write_str("no video encoder could be started")?;
                 for (backend, why) in tried {

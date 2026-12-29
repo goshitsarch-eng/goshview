@@ -190,7 +190,14 @@ fn a_viewer_sees_and_controls_a_real_desktop() {
 
     let (status, stats) = host.request("GET", &format!("/api/sessions/{id}/stats"), None);
     assert_eq!(status, 200, "{stats}");
-    assert_eq!(stats["encoderImplementation"], "sw_openh264", "{stats}");
+    // The GPU's encoder where it has room for one more, software otherwise.
+    let encoder = stats["encoderImplementation"].as_str().unwrap_or_default();
+    assert!(
+        goshview_codec::Backend::ALL
+            .iter()
+            .any(|backend| backend.name() == encoder),
+        "{stats}"
+    );
     assert_eq!(stats["error"], "", "{stats}");
 
     let (status, reply) = host.request("DELETE", &format!("/api/sessions/{id}"), None);

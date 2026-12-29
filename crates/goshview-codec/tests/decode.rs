@@ -7,7 +7,7 @@
 mod support;
 
 use goshview_codec::{Backend, EncodeError, Encoder, FrameError};
-use goshview_media::{PixelFormat, Pixels, VideoEncoder};
+use goshview_media::{Codec, PixelFormat, Pixels, VideoEncoder};
 use support::bitstream::{self, Colour};
 use support::decoder::{self, Picture};
 use support::{Buffer, FORMATS, Image, Random, assert_bars, backends, config, psnr};
@@ -74,6 +74,13 @@ fn odd_and_unaligned_sizes() {
             (1366, 768),
         ] {
             let context = format!("{} {width}x{height}", backend.name());
+            // The GPU has a smallest picture, and says no at the start.
+            if backend == Backend::Vaapi
+                && Encoder::with_backends(config(width, height, 30_000_000), &[backend]).is_err()
+            {
+                eprintln!("skipping {context}: the GPU does not take it");
+                continue;
+            }
             let image = Image::slants(width, height);
             let picture = round_trip(backend, width, height, &image.packed());
             assert_eq!(
@@ -112,7 +119,7 @@ fn frames_are_scaled_to_the_configured_size() {
 
 #[test]
 fn padded_and_zero_strides() {
-    let image = Image::slants(322, 178);
+    let image = Image::slants(322, 242);
     for backend in backends() {
         for format in [
             PixelFormat::Xrgb8888,
@@ -120,13 +127,13 @@ fn padded_and_zero_strides() {
             PixelFormat::Xbgr2101010,
         ] {
             let padded = image.buffer(format, 52, false);
-            let picture = round_trip(backend, 322, 178, &padded);
+            let picture = round_trip(backend, 322, 242, &padded);
             assert_close(&picture, &image, &format!("{} {format:?}", backend.name()));
         }
         // A stride of zero means packed rows.
         let mut packed = image.packed();
         packed.stride = 0;
-        let picture = round_trip(backend, 322, 178, &packed);
+        let picture = round_trip(backend, 322, 242, &packed);
         assert_close(&picture, &image, &format!("{} stride 0", backend.name()));
     }
 }
@@ -194,7 +201,8 @@ fn forced_keyframes_carry_parameter_sets() {
 #[test]
 fn a_requested_keyframe_survives_a_rejected_frame() {
     for backend in backends() {
-        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        // Larger than the frames, which are scaled: the GPU has a smallest picture.
+        let mut encoder = Encoder::with_backends(config(320, 240, 1_000_000), &[backend]).unwrap();
         let good = Image::bars(64, 64).packed();
         assert!(encode(&mut encoder, &good, 0, false).keyframe);
         assert!(!encode(&mut encoder, &good, 1, false).keyframe);
@@ -214,7 +222,8 @@ fn a_requested_keyframe_survives_a_rejected_frame() {
 #[test]
 fn unreadable_frames_are_errors() {
     for backend in backends() {
-        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        // Larger than the frames, which are scaled: the GPU has a smallest picture.
+        let mut encoder = Encoder::with_backends(config(320, 240, 1_000_000), &[backend]).unwrap();
         let good = Image::bars(64, 64).packed();
         let mut check = |frame, expected| {
             let error = encoder.encode(&frame, false).unwrap_err();
@@ -251,7 +260,8 @@ fn dmabuf_frames_are_refused() {
     use goshview_media::Plane;
 
     for backend in backends() {
-        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        // Larger than the frames, which are scaled: the GPU has a smallest picture.
+        let mut encoder = Encoder::with_backends(config(320, 240, 1_000_000), &[backend]).unwrap();
         let good = Image::bars(64, 64).packed();
         let stdin = std::io::stdin();
         let planes = [Plane {
@@ -292,6 +302,17 @@ fn profiles_are_signalled() {
             match backend {
                 Backend::OpenH264 => {
                     let want = if requested == 0 { 100 } else { requested };
+                    assert_eq!(sps.profile_idc, want, "{context}");
+                    assert_eq!(bitstream::cabac(&packet.data), want != 66, "{context}");
+                }
+                // The GPU encodes main and high as well, and anything else as
+                // high.
+                Backend::Vaapi => {
+                    let want = if [66, 77].contains(&requested) {
+                        requested
+                    } else {
+                        100
+                    };
                     assert_eq!(sps.profile_idc, want, "{context}");
                     assert_eq!(bitstream::cabac(&packet.data), want != 66, "{context}");
                 }
@@ -338,6 +359,14 @@ fn bitrate_changes_take_effect() {
     for backend in backends() {
         let mut encoder = Encoder::with_backends(config(640, 360, 20_000_000), &[backend]).unwrap();
         let mut index = 0;
+        // The GPU's own rate control runs over on its first pictures and then
+        // under until it has made up for them, which takes some seconds.
+        if backend == Backend::Vaapi {
+            for _ in 0..150 {
+                encode(&mut encoder, &frames[index as usize % 6], index, false);
+                index += 1;
+            }
+        }
         // Mean bits per second once the rate control has settled.
         let mut measure = |encoder: &mut Encoder| {
             let mut bytes = 0;
@@ -472,14 +501,26 @@ fn sizes_a_backend_cannot_do_are_refused_at_the_start() {
 
 #[test]
 fn the_preferred_backend_is_chosen() {
-    let available = backends();
+    // The first holds the GPU, if it is the GPU's, for as long as it is kept.
+    let mut available = backends();
+    let first = available.next();
     let probe = goshview_codec::probe();
-    assert_eq!(probe.backend, available.first().copied());
-    assert_eq!((probe.h264, probe.hevc), (!available.is_empty(), false));
-    if let Some(first) = available.first() {
-        let mut encoder = Encoder::new(config(64, 64, 1_000_000)).unwrap();
+    assert_eq!(
+        probe.backend,
+        Backend::ALL
+            .into_iter()
+            .find(|backend| backend.is_available())
+    );
+    assert_eq!(probe.h264, first.is_some());
+    // Only the GPU encodes HEVC.
+    assert_eq!(probe.hevc, Backend::Vaapi.encodes(Codec::H265));
+    for software in [Backend::X264, Backend::OpenH264] {
+        assert!(!software.encodes(Codec::H265));
+    }
+    if let Some(first) = first {
+        let mut encoder = Encoder::new(config(640, 360, 1_000_000)).unwrap();
         assert_eq!(encoder.backend_name(), first.name());
-        assert_eq!(encoder.codec(), goshview_media::Codec::H264);
+        assert_eq!(encoder.codec(), Codec::H264);
         // Encoders move to the host's media thread.
         std::thread::spawn(move || {
             let buffer = Image::bars(64, 64).packed();

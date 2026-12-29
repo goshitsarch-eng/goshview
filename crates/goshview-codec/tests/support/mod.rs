@@ -8,6 +8,7 @@ pub mod abi_check;
 pub mod bitstream;
 pub mod decoder;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use goshview_codec::Backend;
@@ -27,29 +28,71 @@ pub const FORMATS: [PixelFormat; 10] = [
     PixelFormat::Abgr2101010,
 ];
 
-/// The backends whose libraries are installed. `GOSHVIEW_REQUIRE_X264` and
-/// `GOSHVIEW_REQUIRE_OPENH264` turn a missing one into a failure.
-pub fn backends() -> Vec<Backend> {
-    Backend::ALL
+/// The backends that encode H.264 here, most preferred first.
+/// `GOSHVIEW_REQUIRE_X264`, `GOSHVIEW_REQUIRE_OPENH264` and
+/// `GOSHVIEW_REQUIRE_VAAPI_ENCODE` turn a missing one into a failure.
+///
+/// While a loop over them is at the GPU's, it holds [`gpu`], so that tests
+/// running side by side take the GPU in turn.
+pub fn backends() -> Backends {
+    let backends: Vec<Backend> = Backend::ALL
         .into_iter()
-        .filter(|backend| {
-            let available = backend.is_available();
-            if !available {
-                let require = match backend {
-                    Backend::X264 => "GOSHVIEW_REQUIRE_X264",
-                    Backend::OpenH264 => "GOSHVIEW_REQUIRE_OPENH264",
-                    _ => unreachable!(),
-                };
-                assert!(
-                    std::env::var_os(require).is_none(),
-                    "{require} is set but {} is not installed",
-                    backend.name()
-                );
-                eprintln!("skipping {}: its library is not installed", backend.name());
-            }
-            available
-        })
-        .collect()
+        .filter(|&backend| available(backend, Codec::H264))
+        .collect();
+    Backends {
+        rest: backends.into_iter(),
+        gpu: None,
+    }
+}
+
+pub struct Backends {
+    rest: std::vec::IntoIter<Backend>,
+    gpu: Option<MutexGuard<'static, ()>>,
+}
+
+impl Iterator for Backends {
+    type Item = Backend;
+
+    fn next(&mut self) -> Option<Backend> {
+        self.gpu = None;
+        let backend = self.rest.next()?;
+        if backend == Backend::Vaapi {
+            self.gpu = Some(gpu());
+        }
+        Some(backend)
+    }
+}
+
+/// Held by a test while it encodes on the GPU. A GPU runs only so many
+/// encoders at once, the Apple M5 two, and tests run side by side.
+pub fn gpu() -> MutexGuard<'static, ()> {
+    static GPU: Mutex<()> = Mutex::new(());
+    // A test that failed on the GPU does not stop the others using it.
+    GPU.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `backend` encodes `codec` here. Says so if it does not, for a test
+/// that then skips it.
+pub fn available(backend: Backend, codec: Codec) -> bool {
+    let available = backend.encodes(codec);
+    if !available {
+        let require = match backend {
+            Backend::Vaapi => "GOSHVIEW_REQUIRE_VAAPI_ENCODE",
+            Backend::X264 => "GOSHVIEW_REQUIRE_X264",
+            Backend::OpenH264 => "GOSHVIEW_REQUIRE_OPENH264",
+            _ => unreachable!(),
+        };
+        assert!(
+            std::env::var_os(require).is_none(),
+            "{require} is set but {} cannot encode {codec:?}",
+            backend.name()
+        );
+        eprintln!(
+            "skipping {}: it cannot encode {codec:?} here",
+            backend.name()
+        );
+    }
+    available
 }
 
 pub fn config(width: u32, height: u32, bitrate_bps: u32) -> EncoderConfig {

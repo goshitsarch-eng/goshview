@@ -11,6 +11,44 @@ pub struct CaptureLimits {
     pub max_blocks_per_second: u64,
     /// Longest side in pixels.
     pub max_dimension: u32,
+    /// The smallest width and height the host's encoder takes; zero for no
+    /// bound.
+    pub min_size: (u32, u32),
+}
+
+/// The pictures the host's encoder takes, where it has bounds of its own
+/// beside those of the viewer's decoder. A GPU's encoder has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncoderSizes {
+    /// The smallest width and height.
+    pub min: (u32, u32),
+    /// The largest width and height.
+    pub max: (u32, u32),
+    /// The most pixels in a picture whose sides are rounded up to multiples
+    /// of 16.
+    pub max_pixels: u64,
+}
+
+impl CaptureLimits {
+    /// These limits, held as well to the pictures the host's encoder takes.
+    pub fn within(self, encoder: &EncoderSizes) -> Self {
+        // The encoder counts whole blocks of 16, so everything is counted so:
+        // at most a little less than the decoder would take.
+        const BLOCK: u32 = 16;
+        let per_block = u64::from(BLOCK / self.block_size.clamp(1, BLOCK)).pow(2);
+        let side = encoder.max.0.min(encoder.max.1);
+        Self {
+            block_size: BLOCK,
+            max_blocks_per_frame: (self.max_blocks_per_frame / per_block)
+                .min(encoder.max_pixels / u64::from(BLOCK * BLOCK)),
+            max_blocks_per_second: self.max_blocks_per_second / per_block,
+            max_dimension: match self.max_dimension {
+                0 => side,
+                longest => longest.min(side),
+            },
+            min_size: encoder.min,
+        }
+    }
 }
 
 const fn limits(
@@ -24,6 +62,7 @@ const fn limits(
         max_blocks_per_frame,
         max_blocks_per_second,
         max_dimension,
+        min_size: (0, 0),
     }
 }
 
@@ -155,7 +194,40 @@ const fn even(value: u32) -> u32 {
 /// The size to encode a `width` by `height` screen at: even, within `limits` at
 /// `fps` and within the viewer's `max` (0 for no bound), and keeping the shape
 /// of the screen as nearly as it can.
+///
+/// A picture that would come out smaller than the encoder takes is grown to
+/// what it does take, whatever the viewer asked for: the other choice is no
+/// picture at all.
 pub fn fit_size(
+    width: u32,
+    height: u32,
+    fps: u32,
+    limits: &CaptureLimits,
+    max: (u32, u32),
+) -> (u32, u32) {
+    let (w, h) = fit_within(width, height, fps, limits, max);
+    let (min_w, min_h) = limits.min_size;
+    if w >= min_w && h >= min_h {
+        return (w, h);
+    }
+    let scale = f64::max(
+        f64::from(min_w) / f64::from(w),
+        f64::from(min_h) / f64::from(h),
+    );
+    let longest = match limits.max_dimension {
+        0 => u32::MAX,
+        longest => longest,
+    };
+    // Rounded up to even. A screen too long and thin for both bounds loses
+    // its shape.
+    let grown = |side: u32, min: u32| {
+        let side = (f64::from(side) * scale).ceil() as u32;
+        even(side.saturating_add(1)).clamp(min, longest.max(min))
+    };
+    (grown(w, min_w), grown(h, min_h))
+}
+
+fn fit_within(
     width: u32,
     height: u32,
     fps: u32,
@@ -261,5 +333,54 @@ mod tests {
             (1280, 720)
         );
         assert_eq!(fit_size(1, 1, 0, &level_5_2, (0, 0)), (2, 2));
+    }
+
+    #[test]
+    fn the_encoder_bounds_the_picture_too() {
+        // What the encoder of an Apple M5 takes as HEVC.
+        let encoder = EncoderSizes {
+            min: (320, 240),
+            max: (4096, 4096),
+            max_pixels: 8_912_896,
+        };
+        let coded = |(w, h): (u32, u32)| {
+            u64::from(w.next_multiple_of(16)) * u64::from(h.next_multiple_of(16))
+        };
+        // A viewer that decodes level 6.2 is no reason to encode more.
+        let level_6_2 = hevc_limits("level-id=186", 0).within(&encoder);
+        assert_eq!(fit_size(3840, 2160, 60, &level_6_2, (0, 0)), (3840, 2160));
+        for screen in [(5120, 2880), (5120, 1440), (7680, 4320), (4098, 2174)] {
+            let size = fit_size(screen.0, screen.1, 30, &level_6_2, (0, 0));
+            assert!(size.0 <= 4096 && size.1 <= 4096, "{screen:?}: {size:?}");
+            assert!(coded(size) <= 8_912_896, "{screen:?}: {size:?}");
+            let shape = f64::from(screen.0) / f64::from(screen.1);
+            let shape_now = f64::from(size.0) / f64::from(size.1);
+            assert!((shape - shape_now).abs() < 0.03, "{screen:?}: {size:?}");
+        }
+        // A viewer that decodes less still gets less.
+        let level_4 = hevc_limits("level-id=120", 0);
+        let size = fit_size(3840, 2160, 30, &level_4.within(&encoder), (0, 0));
+        assert!(coded(size) <= 2_228_224, "{size:?}");
+        assert!(coded(size) > 2_000_000, "{size:?}");
+        // H.264 counts the same blocks already.
+        let h264 = h264_limits("640034");
+        assert_eq!(
+            h264.within(&encoder),
+            CaptureLimits {
+                max_blocks_per_frame: 34_816,
+                min_size: (320, 240),
+                ..h264
+            }
+        );
+
+        // Asked for a picture smaller than the encoder takes, the host sends
+        // the smallest it does, in the shape of the screen.
+        assert_eq!(fit_size(1920, 1080, 60, &level_6_2, (200, 200)), (428, 240));
+        assert_eq!(fit_size(1080, 1920, 60, &level_6_2, (64, 64)), (320, 570));
+        assert_eq!(fit_size(1600, 1200, 60, &level_6_2, (320, 240)), (320, 240));
+        assert_eq!(fit_size(1600, 1200, 60, &level_6_2, (400, 300)), (400, 300));
+        // Without a bound of the encoder's, the viewer gets what it asked for.
+        let unbound = hevc_limits("level-id=186", 0);
+        assert_eq!(fit_size(1920, 1080, 60, &unbound, (200, 200)), (192, 108));
     }
 }

@@ -123,7 +123,11 @@ Not yet done in the Linux host, compared with the C:
   offers no data-control protocol, so it needs the Clipboard portal), DMA-BUF
   and HDR capture, and matching the viewer's cursor to the pointer's shape.
   Hyprland is only tested against a stand-in `hyprctl`.
-- Hardware encoding (VA-API, NVENC), H.265, HDR and DMA-BUF capture.
+- Hardware encoding other than through VA-API, HDR and DMA-BUF capture.
+  VA-API encodes H.264 and H.265 on the GPU where its driver writes the
+  stream's headers itself; a driver that wants them ready made is passed over
+  for software H.264, and then there is no H.265. It has only been tried on an
+  Apple M5 with the v4l2-request driver, not on Intel, AMD or NVIDIA.
 - File transfer, drag and drop, and sending the host's clipboard to viewers.
 - Screen lock detection and remote unlock, sleep inhibition, stylus input,
   text-focus reports and the Omarchy theme.

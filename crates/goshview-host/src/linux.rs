@@ -14,13 +14,15 @@ use goshview_capture::wlr::WlrCapture;
 use goshview_capture::{CaptureOptions, Compositor, Protocols};
 use goshview_codec::Encoder;
 use goshview_input::{Clipboard, Contents, WaylandInput};
-use goshview_media::{BoxError, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
+use goshview_media::{BoxError, Codec, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
 use goshview_portal::{Portal, PortalConfig, PortalInput};
 use goshview_proto::api;
+use goshview_rtc::VideoCodec;
 use goshview_server::Error;
 use goshview_server::backend::{ClipboardWrite, VirtualDisplaySize};
 
 use crate::backend::Desktop;
+use crate::fit::EncoderSizes;
 use crate::pipeline::{CaptureRequest, Injector, Make, MakeCapture, Media};
 
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -285,6 +287,19 @@ impl Desktop for LinuxDesktop {
             })),
             input: Some(input),
         }
+    }
+
+    fn encoder_sizes(&self, codec: VideoCodec) -> Option<EncoderSizes> {
+        let codec = match codec {
+            VideoCodec::H264 => Codec::H264,
+            VideoCodec::H265 => Codec::H265,
+        };
+        // Bounds only where the GPU is the one encoder, as it is for HEVC.
+        goshview_codec::sizes(codec).map(|sizes| EncoderSizes {
+            min: sizes.min,
+            max: sizes.max,
+            max_pixels: sizes.max_pixels,
+        })
     }
 
     fn create_virtual_display(&self, size: VirtualDisplaySize) -> Result<api::Display, Error> {

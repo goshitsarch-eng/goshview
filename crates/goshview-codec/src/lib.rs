@@ -4,8 +4,10 @@
 //! [`Backend`] that starts, and moves to the next one if frames in memory keep
 //! failing to encode, as `linux/src/encoder/tr_encoder.c` does.
 //!
-//! The backends so far are software H.264 through libx264 or libopenh264,
-//! whichever is installed, loaded at run time. Neither is needed to build.
+//! On Linux the GPU is tried first, through VA-API: H.264 and HEVC, where its
+//! driver writes the stream's headers itself. Behind it is software H.264
+//! through libx264 or libopenh264, whichever is installed. All three are
+//! loaded at run time, and none is needed to build or to start.
 //!
 //! ```no_run
 //! use std::time::Instant;
@@ -54,6 +56,8 @@ mod h264;
 )]
 mod hardware;
 mod software;
+#[cfg(target_os = "linux")]
+mod vaapi;
 
 use goshview_media::{BoxError, Codec, EncodedFrame, EncoderConfig, Frame, Pixels, VideoEncoder};
 
@@ -63,21 +67,29 @@ pub use error::EncodeError;
 /// Failures of frames in memory after which the next backend is tried.
 const FAILURES_BEFORE_FALLBACK: u32 = 3;
 
-/// A way of encoding. Hardware backends will join ahead of the software ones.
+/// A way of encoding. The GPU comes ahead of software.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Backend {
+    /// The GPU through VA-API, on Linux. It is used only with drivers that
+    /// write the stream's headers themselves, and has been tried on one chip
+    /// only, the Apple M5.
+    Vaapi,
     X264,
     OpenH264,
 }
 
 impl Backend {
-    /// Every backend, most preferred first.
+    /// Every backend there is on this system, most preferred first.
+    #[cfg(target_os = "linux")]
+    pub const ALL: [Backend; 3] = [Backend::Vaapi, Backend::X264, Backend::OpenH264];
+    #[cfg(not(target_os = "linux"))]
     pub const ALL: [Backend; 2] = [Backend::X264, Backend::OpenH264];
 
     /// The tag [`VideoEncoder::backend_name`] reports.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Vaapi => "vaapi",
             Self::X264 => "sw_x264",
             Self::OpenH264 => "sw_openh264",
         }
@@ -86,14 +98,27 @@ impl Backend {
     /// Whether what the backend needs is present and working on this machine.
     /// It may still refuse a particular configuration.
     pub fn is_available(self) -> bool {
+        self.encodes(Codec::H264) || self.encodes(Codec::H265)
+    }
+
+    /// Whether the backend is available and encodes `codec`.
+    pub fn encodes(self, codec: Codec) -> bool {
         match self {
-            Self::X264 => ffi::x264::available(),
-            Self::OpenH264 => ffi::openh264::available(),
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => vaapi::encodes(codec).is_some(),
+            #[cfg(not(target_os = "linux"))]
+            Self::Vaapi => false,
+            Self::X264 => codec == Codec::H264 && ffi::x264::available(),
+            Self::OpenH264 => codec == Codec::H264 && ffi::openh264::available(),
         }
     }
 
     fn start(self, config: &EncoderConfig) -> Result<Box<dyn BackendEncoder>, EncodeError> {
         match self {
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => Ok(Box::new(vaapi::Vaapi::new(config)?)),
+            #[cfg(not(target_os = "linux"))]
+            Self::Vaapi => Err(EncodeError::Unsupported("VA-API is Linux's")),
             Self::X264 | Self::OpenH264 => Ok(Box::new(software::Software::new(self, config)?)),
         }
     }
@@ -105,17 +130,47 @@ pub struct Probe {
     /// The backend that would be tried first.
     pub backend: Option<Backend>,
     pub h264: bool,
+    /// Only the GPU encodes HEVC.
     pub hevc: bool,
 }
 
 /// Looks for an encoder without starting one.
 pub fn probe() -> Probe {
-    let backend = Backend::ALL.into_iter().find(|b| b.is_available());
+    let encodes = |codec| Backend::ALL.into_iter().any(|b| b.encodes(codec));
     Probe {
-        backend,
-        h264: backend.is_some(),
-        hevc: false,
+        backend: Backend::ALL.into_iter().find(|b| b.is_available()),
+        h264: encodes(Codec::H264),
+        hevc: encodes(Codec::H265),
     }
+}
+
+/// The pictures an encoder takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sizes {
+    /// The smallest width and height.
+    pub min: (u32, u32),
+    /// The largest width and height.
+    pub max: (u32, u32),
+    /// The most pixels in a picture whose sides are rounded up to multiples
+    /// of 16, as it is encoded. The largest sides together may exceed it.
+    pub max_pixels: u64,
+}
+
+/// The pictures that can be encoded as `codec` here, where something here
+/// bounds them. `None` if software encodes `codec`, which takes over whatever
+/// the GPU refuses, or if nothing encodes it at all.
+///
+/// HEVC is the GPU's alone, so a picture outside these has no encoder, and the
+/// host is to keep within them.
+pub fn sizes(codec: Codec) -> Option<Sizes> {
+    let software = [Backend::X264, Backend::OpenH264];
+    if software.into_iter().any(|backend| backend.encodes(codec)) {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    return vaapi::encodes(codec);
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// One started backend. Output is kept by the backend so that a failed frame
@@ -139,6 +194,12 @@ type Start = fn(Backend, &EncoderConfig) -> Result<Box<dyn BackendEncoder>, Enco
 /// - Frames of any size and packed format are accepted in memory; DMA-BUF
 ///   frames are refused with [`FrameError::DmaBuf`].
 /// - Odd configured sides are rounded down to even.
+/// - The GPU is used where it takes the configuration: see [`sizes`] for the
+///   pictures it takes, and it does not encode HDR. An H.264 stream it refuses
+///   goes to software. HEVC has no software behind it, so starting fails.
+/// - The GPU encodes the H.264 profile asked for, or a lower one, and follows
+///   the bitrate with its own rate control, which lets the first half second
+///   of a busy picture run well over.
 /// - [`Frame::settle`] needs nothing special: a repeated picture is encoded
 ///   like any other, and the encoder spends the bits sharpening it.
 /// - A requested keyframe stays requested until one has been emitted.
@@ -338,7 +399,8 @@ mod tests {
 
     #[test]
     fn three_failures_move_to_the_next_backend() {
-        let mut encoder = Encoder::starting_with(CONFIG, &Backend::ALL, fake).unwrap();
+        let software = [Backend::X264, Backend::OpenH264];
+        let mut encoder = Encoder::starting_with(CONFIG, &software, fake).unwrap();
         encoder.set_bitrate(2_000_000).unwrap();
         for _ in 0..2 {
             assert!(encoder.encode(&frame(1), false).is_err());

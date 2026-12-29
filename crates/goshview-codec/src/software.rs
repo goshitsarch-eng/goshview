@@ -18,7 +18,7 @@ const MAX_FPS: u32 = 240;
 /// The largest frame capture hands out, and far past what H.264 levels allow.
 const MAX_SIDE: u32 = 16384;
 
-fn clamp_bitrate(bitrate_bps: u32) -> u32 {
+pub(crate) fn clamp_bitrate(bitrate_bps: u32) -> u32 {
     bitrate_bps.clamp(MIN_BITRATE, MAX_BITRATE)
 }
 
@@ -31,12 +31,12 @@ fn thread_count() -> u16 {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(4) as u16)
 }
 
-/// The settings both libraries take, made safe to hand them.
-struct Settings {
-    width: u32,
-    height: u32,
-    fps: u32,
-    bitrate_bps: u32,
+/// The settings every backend takes, made safe to hand on.
+pub(crate) struct Settings {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_bps: u32,
 }
 
 fn settings(config: &EncoderConfig) -> Result<Settings, EncodeError> {
@@ -46,6 +46,12 @@ fn settings(config: &EncoderConfig) -> Result<Settings, EncodeError> {
     if config.hdr {
         return Err(EncodeError::Unsupported("software does not encode HDR"));
     }
+    sized(config)
+}
+
+/// The size, frame rate and bitrate of `config`, held to what any backend
+/// could take.
+pub(crate) fn sized(config: &EncoderConfig) -> Result<Settings, EncodeError> {
     if config.width == 0 || config.height == 0 {
         return Err(EncodeError::Unsupported("the picture has no size"));
     }
@@ -118,6 +124,7 @@ impl Software {
                 threads,
             })
             .map(Library::OpenH264),
+            Backend::Vaapi => Err("VA-API is not a software backend"),
         }
         .map_err(EncodeError::Start)?;
         Ok(Self {
