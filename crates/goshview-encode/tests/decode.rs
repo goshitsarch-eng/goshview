@@ -1,0 +1,496 @@
+//! Encodes with each installed backend, decodes with OpenH264 and compares the
+//! pictures with what went in.
+//!
+//! To cover x264 where it is not installed system wide, build it and run with
+//! `LD_LIBRARY_PATH` and `GOSHVIEW_REQUIRE_X264=1`.
+
+mod support;
+
+use goshview_encode::{Backend, EncodeError, Encoder, FrameError};
+use goshview_media::{PixelFormat, Pixels, VideoEncoder};
+use support::bitstream::{self, Colour};
+use support::decoder::{self, Picture};
+use support::{Buffer, FORMATS, Image, Random, assert_bars, backends, config, psnr};
+
+/// An encoded access unit, copied out of the encoder.
+struct Packet {
+    data: Vec<u8>,
+    keyframe: bool,
+}
+
+fn encode(encoder: &mut Encoder, buffer: &Buffer, index: u32, force: bool) -> Packet {
+    let packet = encoder
+        .encode(&buffer.frame_at(index), force)
+        .unwrap()
+        .expect("every frame is encoded");
+    Packet {
+        data: packet.data.to_vec(),
+        keyframe: packet.keyframe,
+    }
+}
+
+/// Encodes one frame at a high bitrate and returns what a viewer would see.
+fn round_trip(backend: Backend, width: u32, height: u32, buffer: &Buffer) -> Picture {
+    let mut encoder =
+        Encoder::with_backends(config(width, height, 30_000_000), &[backend]).unwrap();
+    assert_eq!(encoder.backend_name(), backend.name());
+    let packet = encode(&mut encoder, buffer, 0, false);
+    assert!(packet.keyframe);
+    decoder::decode(&[packet.data]).remove(0)
+}
+
+fn assert_close(picture: &Picture, image: &Image, context: &str) {
+    let source = image.i420(picture.width as u32, picture.height as u32);
+    let quality = psnr(picture, &source);
+    assert!(
+        quality.iter().all(|&decibels| decibels > 34.0),
+        "{context}: PSNR {quality:.1?}"
+    );
+}
+
+#[test]
+fn decoder_declarations_match_the_headers() {
+    decoder::check_abi();
+}
+
+#[test]
+fn every_pixel_format_keeps_its_colours() {
+    let image = Image::bars(320, 240);
+    for backend in backends() {
+        for format in FORMATS {
+            let picture = round_trip(backend, 320, 240, &image.buffer(format, 0, false));
+            assert_eq!((picture.width, picture.height), (320, 240));
+            assert_bars(&picture, &format!("{} {format:?}", backend.name()));
+        }
+    }
+}
+
+#[test]
+fn odd_and_unaligned_sizes() {
+    for backend in backends() {
+        // Sides that are not multiples of 16 are cropped by the stream; odd
+        // ones are rounded down, losing the last row or column.
+        for (width, height) in [
+            (642, 362),
+            (643, 361),
+            (638, 358),
+            (854, 480),
+            (99, 67),
+            (1366, 768),
+        ] {
+            let context = format!("{} {width}x{height}", backend.name());
+            let image = Image::slants(width, height);
+            let picture = round_trip(backend, width, height, &image.packed());
+            assert_eq!(
+                (picture.width, picture.height),
+                ((width & !1) as usize, (height & !1) as usize),
+                "{context}"
+            );
+            // The rest is the source cut down, not resampled.
+            assert_close(&picture, &image.cropped(width & !1, height & !1), &context);
+            let bars = Image::bars(width, height);
+            assert_bars(
+                &round_trip(backend, width, height, &bars.packed()),
+                &context,
+            );
+        }
+    }
+}
+
+#[test]
+fn frames_are_scaled_to_the_configured_size() {
+    for backend in backends() {
+        for (from, to) in [
+            ((1280, 720), (640, 360)),
+            ((320, 180), (640, 360)),
+            ((1001, 563), (640, 360)),
+            ((640, 360), (800, 600)),
+        ] {
+            let context = format!("{} {from:?} to {to:?}", backend.name());
+            let bars = Image::bars(from.0, from.1);
+            let picture = round_trip(backend, to.0, to.1, &bars.packed());
+            assert_eq!((picture.width as u32, picture.height as u32), to);
+            assert_bars(&picture, &context);
+        }
+    }
+}
+
+#[test]
+fn padded_and_zero_strides() {
+    let image = Image::slants(322, 178);
+    for backend in backends() {
+        for format in [
+            PixelFormat::Xrgb8888,
+            PixelFormat::Rgba8888,
+            PixelFormat::Xbgr2101010,
+        ] {
+            let padded = image.buffer(format, 52, false);
+            let picture = round_trip(backend, 322, 178, &padded);
+            assert_close(&picture, &image, &format!("{} {format:?}", backend.name()));
+        }
+        // A stride of zero means packed rows.
+        let mut packed = image.packed();
+        packed.stride = 0;
+        let picture = round_trip(backend, 322, 178, &packed);
+        assert_close(&picture, &image, &format!("{} stride 0", backend.name()));
+    }
+}
+
+#[test]
+fn inverted_frames_come_out_upright() {
+    for backend in backends() {
+        for format in FORMATS {
+            let context = format!("{} {format:?}", backend.name());
+            let bars = Image::bars(320, 240).buffer(format, 16, true);
+            assert_bars(&round_trip(backend, 320, 240, &bars), &context);
+        }
+        // Scaled, and at odd sizes, where one row is dropped.
+        let bars = Image::bars(643, 483).buffer(PixelFormat::Xrgb8888, 0, true);
+        assert_bars(&round_trip(backend, 320, 240, &bars), backend.name());
+        assert_bars(&round_trip(backend, 643, 483, &bars), backend.name());
+
+        let image = Image::slants(320, 240);
+        let inverted = image.buffer(PixelFormat::Xrgb8888, 0, true);
+        let picture = round_trip(backend, 320, 240, &inverted);
+        assert_close(&picture, &image, backend.name());
+    }
+}
+
+#[test]
+fn forced_keyframes_carry_parameter_sets() {
+    for backend in backends() {
+        let name = backend.name();
+        let mut encoder = Encoder::with_backends(config(320, 240, 2_000_000), &[backend]).unwrap();
+        let frames: Vec<Buffer> = (0..8)
+            .map(|i| Image::text(320, 240, i * 2).packed())
+            .collect();
+        let mut late = Vec::new();
+        for (index, buffer) in frames.iter().enumerate() {
+            let force = index == 4;
+            let packet = encode(&mut encoder, buffer, index as u32, force);
+            let types = bitstream::nal_types(&packet.data);
+            if index == 0 || force {
+                assert!(packet.keyframe, "{name} frame {index}");
+                let at = |kind| types.iter().position(|&t| t == kind);
+                let (sps, pps, idr) = (at(7), at(8), at(5));
+                assert!(
+                    sps.is_some() && sps < pps && pps < idr,
+                    "{name} frame {index}: {types:?}"
+                );
+            } else {
+                assert!(!packet.keyframe, "{name} frame {index}");
+                assert!(
+                    types.contains(&1) && !types.iter().any(|t| [5, 7, 8].contains(t)),
+                    "{name} frame {index}: {types:?}"
+                );
+            }
+            if index >= 4 {
+                late.push(packet.data);
+            }
+        }
+        // A viewer joining at the forced keyframe needs nothing earlier.
+        for (picture, index) in decoder::decode(&late).iter().zip(4..) {
+            let source = Image::text(320, 240, index * 2).i420(320, 240);
+            assert!(psnr(picture, &source)[0] > 20.0, "{name} frame {index}");
+        }
+    }
+}
+
+#[test]
+fn a_requested_keyframe_survives_a_rejected_frame() {
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        let good = Image::bars(64, 64).packed();
+        assert!(encode(&mut encoder, &good, 0, false).keyframe);
+        assert!(!encode(&mut encoder, &good, 1, false).keyframe);
+
+        let mut short = Image::bars(64, 64).packed();
+        short.data.pop();
+        assert!(encoder.encode(&short.frame(), true).is_err());
+        assert!(
+            encode(&mut encoder, &good, 2, false).keyframe,
+            "{}",
+            backend.name()
+        );
+        assert!(!encode(&mut encoder, &good, 3, false).keyframe);
+    }
+}
+
+#[test]
+fn unreadable_frames_are_errors() {
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        let good = Image::bars(64, 64).packed();
+        let mut check = |frame, expected| {
+            let error = encoder.encode(&frame, false).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<EncodeError>(),
+                Some(&EncodeError::Frame(expected))
+            );
+        };
+
+        let mut frame = good.frame();
+        frame.width = 0;
+        check(frame, FrameError::Empty);
+
+        let mut frame = good.frame();
+        frame.pixels = Pixels::Memory {
+            data: &good.data,
+            stride: 64 * 4 - 1,
+            format: PixelFormat::Xrgb8888,
+        };
+        check(frame, FrameError::ShortStride);
+
+        let mut frame = good.frame();
+        frame.height = 65;
+        check(frame, FrameError::ShortData);
+    }
+}
+
+/// The host falls back to capturing into memory on this error.
+#[cfg(target_os = "linux")]
+#[test]
+fn dmabuf_frames_are_refused() {
+    use std::os::fd::AsFd;
+
+    use goshview_media::Plane;
+
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(64, 64, 1_000_000), &[backend]).unwrap();
+        let good = Image::bars(64, 64).packed();
+        let stdin = std::io::stdin();
+        let planes = [Plane {
+            fd: stdin.as_fd(),
+            offset: 0,
+            stride: 256,
+        }];
+        let mut frame = good.frame();
+        frame.pixels = Pixels::DmaBuf {
+            fourcc: 0,
+            modifier: 0,
+            planes: &planes,
+            buffer_id: 1,
+        };
+        // Never reason to change backend, however often it happens.
+        for _ in 0..5 {
+            let error = encoder.encode(&frame, false).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<EncodeError>(),
+                Some(&EncodeError::Frame(FrameError::DmaBuf))
+            );
+        }
+        assert_eq!(encoder.backend_name(), backend.name());
+    }
+}
+
+#[test]
+fn profiles_are_signalled() {
+    let buffer = Image::text(320, 240, 0).packed();
+    for backend in backends() {
+        for requested in [66, 77, 100, 0] {
+            let mut config = config(320, 240, 2_000_000);
+            config.h264_profile_idc = requested;
+            let mut encoder = Encoder::with_backends(config, &[backend]).unwrap();
+            let packet = encode(&mut encoder, &buffer, 0, false);
+            let sps = bitstream::sps(&packet.data);
+            let context = format!("{} asked for {requested}: {sps:?}", backend.name());
+            match backend {
+                Backend::OpenH264 => {
+                    let want = if requested == 0 { 100 } else { requested };
+                    assert_eq!(sps.profile_idc, want, "{context}");
+                    assert_eq!(bitstream::cabac(&packet.data), want != 66, "{context}");
+                }
+                // The ultrafast preset uses nothing beyond constrained
+                // baseline, so that is what it declares whatever is asked.
+                _ => {
+                    assert_eq!(sps.profile_idc, 66, "{context}");
+                    assert!(!bitstream::cabac(&packet.data), "{context}");
+                }
+            }
+            if sps.profile_idc == 66 {
+                assert_ne!(sps.profile_iop & 0x40, 0, "not constrained: {context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_stream_says_bt709_limited_range_srgb() {
+    let buffer = Image::bars(320, 240).packed();
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(320, 240, 2_000_000), &[backend]).unwrap();
+        let packet = encode(&mut encoder, &buffer, 0, false);
+        assert_eq!(
+            bitstream::sps(&packet.data).colour,
+            Some(Colour {
+                full_range: false,
+                primaries: 1,
+                transfer: 13,
+                matrix: 1,
+            }),
+            "{}",
+            backend.name()
+        );
+    }
+}
+
+#[test]
+fn bitrate_changes_take_effect() {
+    // Noise takes every bit it is given, so the rate shows.
+    let frames: Vec<Buffer> = (0..6)
+        .map(|seed| Image::noise(640, 360, seed).packed())
+        .collect();
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(640, 360, 20_000_000), &[backend]).unwrap();
+        let mut index = 0;
+        // Mean bits per second once the rate control has settled.
+        let mut measure = |encoder: &mut Encoder| {
+            let mut bytes = 0;
+            for i in 0..60 {
+                let packet = encode(encoder, &frames[index as usize % 6], index, false);
+                index += 1;
+                if i >= 30 {
+                    bytes += packet.data.len();
+                }
+            }
+            bytes as f64 * 8.0
+        };
+        let at_start = measure(&mut encoder);
+        encoder.set_bitrate(40_000_000).unwrap();
+        let raised = measure(&mut encoder);
+        encoder.set_bitrate(20_000_000).unwrap();
+        let lowered = measure(&mut encoder);
+        let context = format!(
+            "{}: {at_start:.0}, then {raised:.0}, then {lowered:.0}",
+            backend.name()
+        );
+        for (rate, target) in [(at_start, 20e6), (raised, 40e6), (lowered, 20e6)] {
+            assert!((0.7 * target..1.3 * target).contains(&rate), "{context}");
+        }
+        // Rates out of range are held to the limits, not refused.
+        encoder.set_bitrate(0).unwrap();
+        encoder.set_bitrate(u32::MAX).unwrap();
+        encoder.set_bitrate(1_000_000).unwrap();
+    }
+}
+
+#[test]
+fn settle_frames_sharpen_the_picture() {
+    let still = Image::text(640, 360, 0);
+    let source = still.i420(640, 360);
+    let still = still.packed();
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(640, 360, 1_000_000), &[backend]).unwrap();
+        let mut packets: Vec<Vec<u8>> = (0..5)
+            .map(|index| {
+                let moving = Image::text(640, 360, 3 * (index + 1)).packed();
+                encode(&mut encoder, &moving, index, false).data
+            })
+            .collect();
+        for index in 5..17 {
+            let mut frame = still.frame_at(index);
+            frame.settle = index > 5;
+            let packet = encoder.encode(&frame, false).unwrap().unwrap();
+            assert!(!packet.keyframe);
+            packets.push(packet.data.to_vec());
+        }
+        let quality: Vec<f64> = decoder::decode(&packets)[5..]
+            .iter()
+            .map(|picture| psnr(picture, &source)[0])
+            .collect();
+        let (first, last) = (quality[0], quality[quality.len() - 1]);
+        eprintln!("{}: settling {quality:.1?}", backend.name());
+        assert!(last > first + 1.0, "{}: {quality:.1?}", backend.name());
+    }
+}
+
+#[test]
+fn a_decoder_follows_a_long_session() {
+    let mut random = Random::new(7);
+    for backend in backends() {
+        let mut encoder = Encoder::with_backends(config(400, 300, 3_000_000), &[backend]).unwrap();
+        let mut packets = Vec::new();
+        for index in 0..300 {
+            if random.below(20) == 0 {
+                encoder
+                    .set_bitrate(500_000 + random.below(8_000_000))
+                    .unwrap();
+            }
+            let force = random.below(40) == 0;
+            // The capture size changes under the encoder now and then.
+            let (width, height) = [(400, 300), (800, 600), (401, 301)][index as usize / 100];
+            let buffer = Image::slants(width, height).buffer(
+                FORMATS[random.below(10) as usize],
+                random.below(3) as usize * 8,
+                random.below(2) == 1,
+            );
+            let packet = encode(&mut encoder, &buffer, index, force);
+            assert!(!force || packet.keyframe);
+            packets.push(packet.data);
+        }
+        let pictures = decoder::decode(&packets);
+        let sources = [(400, 300), (800, 600), (401, 301)]
+            .map(|(width, height)| Image::slants(width, height).i420(400, 300));
+        let quality: Vec<f64> = pictures
+            .iter()
+            .enumerate()
+            .map(|(index, picture)| psnr(picture, &sources[index / 100])[0])
+            .collect();
+        // A keyframe at a low rate is coarse, and x264 does not encode the same
+        // way twice, so the floor for one picture is loose. A decoder that had
+        // lost track would fall well below it.
+        let worst = quality.iter().copied().fold(f64::INFINITY, f64::min);
+        let mean = quality.iter().sum::<f64>() / quality.len() as f64;
+        assert!(
+            worst > 20.0 && mean > 32.0,
+            "{}: worst {worst:.1}, mean {mean:.1}",
+            backend.name()
+        );
+    }
+}
+
+#[test]
+fn sizes_a_backend_cannot_do_are_refused_at_the_start() {
+    if !Backend::OpenH264.is_available() {
+        return;
+    }
+    for (width, height) in [(14, 64), (64, 14), (5120, 2880)] {
+        let result = Encoder::with_backends(config(width, height, 1_000_000), &[Backend::OpenH264]);
+        assert!(
+            matches!(result, Err(EncodeError::NoBackend(_))),
+            "{width}x{height}"
+        );
+    }
+    for (width, height) in [(16, 16), (3840, 2160)] {
+        let picture = round_trip(
+            Backend::OpenH264,
+            width,
+            height,
+            &Image::bars(width, height).packed(),
+        );
+        assert_eq!(
+            (picture.width as u32, picture.height as u32),
+            (width, height)
+        );
+    }
+}
+
+#[test]
+fn the_preferred_backend_is_chosen() {
+    let available = backends();
+    let probe = goshview_encode::probe();
+    assert_eq!(probe.backend, available.first().copied());
+    assert_eq!((probe.h264, probe.hevc), (!available.is_empty(), false));
+    if let Some(first) = available.first() {
+        let mut encoder = Encoder::new(config(64, 64, 1_000_000)).unwrap();
+        assert_eq!(encoder.backend_name(), first.name());
+        assert_eq!(encoder.codec(), goshview_media::Codec::H264);
+        // Encoders move to the host's media thread.
+        std::thread::spawn(move || {
+            let buffer = Image::bars(64, 64).packed();
+            assert!(encode(&mut encoder, &buffer, 0, false).keyframe);
+        })
+        .join()
+        .unwrap();
+    }
+}
