@@ -1,12 +1,13 @@
 //! One viewer's media: capture, encode and send, and inject what comes back.
 //! A port of the parts of TailRemote's `tr_host_media.c` that run per frame.
 //!
-//! [`MediaSession`] owns a negotiated [`HostSession`] and three kinds of
-//! thread: the session driver's, one that captures and encodes, and one that
-//! injects input, so that neither a slow encoder nor a slow compositor delays
-//! the network.
+//! [`MediaSession`] owns a negotiated [`HostSession`] and four kinds of
+//! thread: the session driver's, one that captures and encodes, one that does
+//! the same for sound, and one that injects input, so that neither a slow
+//! encoder nor a slow compositor delays the network.
 
 use std::io;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,8 +22,10 @@ use goshview_proto::input::{CURSOR_SHAPES, HostMessage, INPUT_CHANNEL, ViewerMes
 use goshview_rtc::VideoCodec;
 use goshview_rtc::rtp::{NalFormat, VideoFrame};
 use goshview_rtc::session::driver::{Driver, Socket};
-use goshview_rtc::session::{HostEvent, HostSession, HostStats, media_time_ns};
+use goshview_rtc::session::{HostEvent, HostSession, HostStats, SessionError, media_time_ns};
 
+use crate::audio::AudioSender;
+pub use crate::audio::MakeAudio;
 use crate::fit::{CaptureLimits, fit_size};
 
 const MIN_BITRATE_BPS: u32 = 300_000;
@@ -63,10 +66,12 @@ pub struct StreamChange {
     pub client_max: Option<(u32, u32)>,
 }
 
-/// Where a session's pictures come from and its input goes.
+/// Where a session's pictures and sound come from and its input goes.
 pub struct Media {
     pub capture: MakeCapture,
     pub encoder: MakeEncoder,
+    /// `None` if this host has no sound to send.
+    pub audio: Option<MakeAudio>,
     /// `None` for a view-only session.
     pub input: Option<Make<Box<dyn Injector>>>,
 }
@@ -87,6 +92,8 @@ pub struct StreamSettings {
     pub show_cursor: bool,
     /// The negotiated `profile_idc` and constraint byte.
     pub h264_profile: (u8, u8),
+    /// Whether to send sound from the start, if the offer allows it.
+    pub audio: bool,
 }
 
 /// What a session tells its owner.
@@ -165,6 +172,7 @@ pub struct MediaSession {
     input: Option<mpsc::Sender<InputCommand>>,
     video: mpsc::Sender<VideoCommand>,
     threads: Vec<JoinHandle<()>>,
+    audio: Option<AudioSender>,
 }
 
 impl MediaSession {
@@ -206,6 +214,7 @@ impl MediaSession {
             input: input.clone(),
             notify: Arc::clone(&notify),
         };
+        let send_audio = settings.audio && session.stats().audio_pt.is_some();
         let driver = Arc::new(Driver::spawn(session, socket, move |event| {
             events.handle(event);
         })?);
@@ -228,13 +237,43 @@ impl MediaSession {
             }
         })?);
 
-        Ok(Self {
+        let session = Self {
             driver,
             shared,
             input,
             video: commands,
             threads,
-        })
+            audio: media.audio.map(AudioSender::new),
+        };
+        if send_audio && let Some(audio) = &session.audio {
+            audio.start(&session.driver)?;
+        }
+        Ok(session)
+    }
+
+    /// Answers a new offer from the viewer, normally one that adds audio,
+    /// without disturbing the picture. Sound is sent from then on if the offer
+    /// asks for it, and stops if it does not.
+    pub fn add_audio(&self, offer_sdp: &str, host_ips: &[IpAddr]) -> Result<String, String> {
+        let (offer, ips) = (offer_sdp.to_owned(), host_ips.to_vec());
+        let (answer, wanted) = self
+            .driver
+            .query(move |session| {
+                let answer = session.renegotiate(&offer, &ips)?;
+                Ok((answer, session.stats().audio_pt.is_some()))
+            })
+            .ok_or("The session has stopped")?
+            .map_err(|error: SessionError| error.to_string())?;
+        if let Some(audio) = &self.audio {
+            if wanted {
+                audio
+                    .start(&self.driver)
+                    .map_err(|error| format!("Audio did not start: {error}"))?;
+            } else {
+                audio.stop();
+            }
+        }
+        Ok(answer)
     }
 
     /// Changes the running stream.
@@ -278,6 +317,8 @@ impl MediaSession {
 impl Drop for MediaSession {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
+        // Its thread holds the driver, which must be the only holder to stop.
+        self.audio = None;
         if let Some(input) = self.input.take() {
             let _ = input.send(InputCommand::ReleaseAll);
         }

@@ -4,12 +4,13 @@
 mod common;
 
 use common::host::Host;
+use common::sound::{Listener, assert_tones};
 use common::{World, media};
 use goshview_host::backend::Desktop;
 use goshview_host::pipeline::Media;
 use goshview_proto::api;
 use goshview_proto::input::HostMessage;
-use goshview_rtc::session::ViewerEvent;
+use goshview_rtc::session::{ViewerConfig, ViewerEvent};
 use serde_json::json;
 
 struct FakeDesktop(World);
@@ -78,4 +79,32 @@ fn a_viewer_connects_through_the_signaling_server() {
     second.wait("disconnect", |event| {
         matches!(event, ViewerEvent::Disconnected).then_some(())
     });
+}
+
+#[test]
+fn a_viewer_hears_the_host_from_the_offer_or_later() {
+    let world = World::default();
+    let host = Host::start("audio", world.clone(), FakeDesktop(world.clone()));
+    let (_, viewer) = host.view_with("first", "FAKE-1", &ViewerConfig::default(), true);
+    viewer.video(true);
+    assert_tones(&mut Listener::new(), &viewer);
+
+    let silent = ViewerConfig {
+        audio: false,
+        ..ViewerConfig::default()
+    };
+    let (id, viewer) = host.view_with("second", "FAKE-1", &silent, false);
+    viewer.video(true);
+    // The first session's capture ended with it.
+    world.wait_for("audio stop");
+    let path = format!("/api/sessions/{id}/audio");
+    let (status, reply) = host.request("POST", &path, Some(json!({"sdp": "v=0"})));
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["error"], "Audio renegotiation failed");
+
+    let offer = viewer.offer_audio();
+    let (status, reply) = host.request("POST", &path, Some(json!({"sdp": offer})));
+    assert_eq!(status, 200, "{reply}");
+    viewer.answer(reply["sdp"].as_str().unwrap());
+    assert_tones(&mut Listener::new(), &viewer);
 }

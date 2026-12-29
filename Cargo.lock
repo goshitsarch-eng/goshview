@@ -1970,6 +1970,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "goshview-audio"
+version = "0.1.0"
+dependencies = [
+ "goshview-media",
+ "libloading 0.9.1",
+ "rustix",
+]
+
+[[package]]
 name = "goshview-capture"
 version = "0.1.0"
 dependencies = [
@@ -2009,13 +2018,16 @@ name = "goshview-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "goshview-audio",
  "goshview-capture",
  "goshview-codec",
  "goshview-input",
  "goshview-media",
+ "goshview-opus",
  "goshview-proto",
  "goshview-rtc",
  "goshview-server",
+ "opus-pure",
  "serde_json",
 ]
 

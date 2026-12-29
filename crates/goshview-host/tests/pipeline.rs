@@ -3,11 +3,12 @@
 
 mod common;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::sound::{Listener, assert_tones};
 use common::{Viewer, WAIT, World, media};
 use goshview_host::fit::h264_limits;
 use goshview_host::pipeline::{MediaSession, SessionNotice, StreamChange, StreamSettings};
@@ -21,16 +22,21 @@ struct Call {
     viewer: Viewer,
 }
 
+fn loopback_ip() -> IpAddr {
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
 fn call(display: &str) -> Call {
+    call_with(display, &ViewerConfig::default(), false)
+}
+
+fn call_with(display: &str, config: &ViewerConfig, audio: bool) -> Call {
     let loopback = |port| SocketAddr::from(([127, 0, 0, 1], port));
     let host_socket = Socket::bind().unwrap();
     let viewer_socket = Socket::bind().unwrap();
     let host_port = host_socket.port().unwrap();
-    let (mut viewer, offer) = ViewerSession::new(
-        &ViewerConfig::default(),
-        &[loopback(viewer_socket.port().unwrap())],
-    )
-    .unwrap();
+    let (mut viewer, offer) =
+        ViewerSession::new(config, &[loopback(viewer_socket.port().unwrap())]).unwrap();
     let (session, answer) = HostSession::new(
         &HostConfig::default(),
         &offer,
@@ -51,6 +57,7 @@ fn call(display: &str) -> Call {
         client_max: (0, 0),
         show_cursor: true,
         h264_profile: (0x64, 0),
+        audio,
     };
     let (notify, notices) = mpsc::channel();
     let host = MediaSession::start(
@@ -158,4 +165,92 @@ fn a_display_that_cannot_be_captured_fails_the_session() {
             _ => continue,
         }
     }
+}
+
+fn silent() -> ViewerConfig {
+    ViewerConfig {
+        audio: false,
+        ..ViewerConfig::default()
+    }
+}
+
+/// Audio and video timestamps are counts of one clock.
+fn assert_in_step(call: &Call) {
+    call.viewer.drain();
+    call.viewer.send(ViewerMessage::RequestKeyframe);
+    let video_ms = call.viewer.video(true).rtp_timestamp / 90;
+    let audio_ms = call.viewer.audio().1 / 48;
+    assert!(
+        video_ms.abs_diff(audio_ms) < 250,
+        "video at {video_ms} ms, audio at {audio_ms} ms"
+    );
+}
+
+#[test]
+fn sound_is_sent_from_the_start_when_asked_for() {
+    let call = call_with("FAKE-1", &ViewerConfig::default(), true);
+    call.viewer.video(true);
+    assert_tones(&mut Listener::new(), &call.viewer);
+    assert_in_step(&call);
+
+    let Call { host, viewer, .. } = call;
+    drop(host);
+    assert!(viewer.world.log().contains(&"audio stop".into()));
+    viewer.wait_for_disconnect();
+}
+
+#[test]
+fn sound_that_was_not_asked_for_is_not_captured() {
+    // The offer would take audio, but the request did not ask for it.
+    let call = call("FAKE-1");
+    call.viewer.video(true);
+    thread::sleep(Duration::from_millis(100));
+    assert!(!call.viewer.world.log().contains(&"audio start".into()));
+    assert_eq!(call.host.network_stats().unwrap().audio_packets_sent, 0);
+}
+
+#[test]
+fn sound_can_be_added_to_a_running_session() {
+    let call = call_with("FAKE-1", &silent(), true);
+    call.viewer.video(true);
+    thread::sleep(Duration::from_millis(100));
+    // The request asked for audio, but the offer did not.
+    assert!(!call.viewer.world.log().contains(&"audio start".into()));
+
+    assert!(call.host.add_audio("v=0", &[loopback_ip()]).is_err());
+    let offer = call.viewer.offer_audio();
+    let answer = call.host.add_audio(&offer, &[loopback_ip()]).unwrap();
+    call.viewer.answer(&answer);
+    assert_tones(&mut Listener::new(), &call.viewer);
+    assert_in_step(&call);
+    // Asking again does not capture twice.
+    let offer = call.viewer.offer_audio();
+    let answer = call.host.add_audio(&offer, &[loopback_ip()]).unwrap();
+    call.viewer.answer(&answer);
+    let starts = |log: Vec<String>| log.iter().filter(|e| *e == "audio start").count();
+    assert_eq!(starts(call.viewer.world.log()), 1);
+
+    let Call { host, viewer, .. } = call;
+    drop(host);
+    assert!(viewer.world.log().contains(&"audio stop".into()));
+}
+
+#[test]
+fn losing_the_sound_does_not_end_the_session() {
+    let call = call_with("FAKE-1", &ViewerConfig::default(), true);
+    call.viewer.video(true);
+    call.viewer.audio();
+    call.viewer.world.0.lock().unwrap().mute = true;
+    call.viewer.world.wait_for("audio stop");
+    call.viewer.drain();
+    call.viewer.send(ViewerMessage::RequestKeyframe);
+    call.viewer.video(true);
+    call.viewer.key("KeyA");
+
+    // Asking again captures afresh.
+    let offer = call.viewer.offer_audio();
+    let answer = call.host.add_audio(&offer, &[loopback_ip()]).unwrap();
+    call.viewer.answer(&answer);
+    call.viewer.drain();
+    call.viewer.audio();
 }

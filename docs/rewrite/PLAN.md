@@ -47,7 +47,10 @@ tree as the reference until the Rust replacement for it is proven.
   packets; rerun it with `crates/goshview-rtc/tests/c_host/run.sh`.
 
 - Stage 3: a viewer can connect to `goshview-host` on sway and see, control
-  and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`).
+  and share a clipboard with it (`crates/goshview-host/tests/desktop.rs`). It
+  sends what the computer plays (`goshview-audio`,
+  `crates/goshview-host/tests/sound.rs`). The viewer does not play it yet, and
+  it has only been captured from a null sink, not from sound hardware.
 
 - Stage 4: the viewer (`goshview`) connects, shows the host's picture, sends
   pointer and keys, switches displays and passes clipboard text.
@@ -73,7 +76,6 @@ Not yet done in the Linux host, compared with the C:
 - KDE and GNOME. Capture and input use wlroots protocols; the desktop portals
   and PipeWire capture are not ported. Hyprland is only tested against a
   stand-in `hyprctl`.
-- Audio.
 - Hardware encoding (VA-API, NVENC), H.265, HDR and DMA-BUF capture.
 - File transfer, drag and drop, and sending the host's clipboard to viewers.
 - Screen lock detection and remote unlock, sleep inhibition, stylus input,
@@ -104,9 +106,9 @@ About GPUI 0.3:
 
 ## Testing limits
 
-Capture and input tests run inside `tools/headless.sh`, a private compositor,
-so they cannot reach the desktop of the person running them. Its PipeWire has no
-hardware monitor: a container may share the machine's sound cards.
+Capture, input and sound tests run inside `tools/headless.sh`, a private
+compositor, D-Bus and PipeWire with no hardware attached, so they cannot reach
+the desktop of the person running them.
 
 Development happens on Linux aarch64. macOS and Windows code can be
 type-checked here with `cargo check --target`, but cannot be run or verified

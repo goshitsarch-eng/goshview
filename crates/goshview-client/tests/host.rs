@@ -103,6 +103,7 @@ impl Desktop for FakeDesktop {
             }),
             encoder: Box::new(|_: &EncoderConfig| Ok(Box::new(Encoder) as Box<dyn VideoEncoder>)),
             input: None,
+            audio: None,
         }
     }
 }
