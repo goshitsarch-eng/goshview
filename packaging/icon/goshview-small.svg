@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- goshview.svg with heavier lines, for 32 pixels and fewer. -->
+  <rect width="1024" height="1024" rx="200" fill="#22252c"/>
+  <path d="M824 372 V336 Q824 192 680 192 H336 Q192 192 192 336 V688 Q192 832 336 832 H680 Q824 832 824 688 V536 H688"
+        fill="none" stroke="#ffffff" stroke-width="136" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M368 364 L368 704 L446 632 L500 744 L596 698 L542 590 L648 590 Z"
+        fill="#3ddbd9" stroke="#3ddbd9" stroke-width="32" stroke-linejoin="round"/>
+</svg>

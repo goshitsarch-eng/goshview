@@ -57,6 +57,7 @@ pub fn run(system: Arc<dyn System>, config_path: Option<PathBuf>, start: Option<
             ))),
             window_min_size: Some(size(px(360.), px(320.))),
             app_id: Some("goshview".into()),
+            icon: window_icon(),
             ..title_bar_window(NAME)
         };
         if let Some(place) = place {
@@ -78,4 +79,12 @@ pub fn run(system: Arc<dyn System>, config_path: Option<PathBuf>, start: Option<
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+/// The window's icon under X11. Wayland takes it from the desktop entry named
+/// after `app_id`, Windows from the program and macOS from the bundle.
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let png = include_bytes!("../../../packaging/icon/png/256.png");
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png);
+    image.ok().map(|image| Arc::new(image.into_rgba8()))
 }

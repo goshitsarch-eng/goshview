@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- goshview: a screen drawn as a G, with a pointer at the end of its bar. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3f4a"/>
+      <stop offset="1" stop-color="#15171c"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#tile)"/>
+  <path d="M804 352 V340 Q804 236 700 236 H312 Q208 236 208 340 V684 Q208 788 312 788 H700 Q804 788 804 684 V532 H660"
+        fill="none" stroke="#f4f4f4" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M392 394 L392 684 L462 620 L510 722 L576 691 L528 591 L622 591 Z"
+        fill="#3ddbd9" stroke="#3ddbd9" stroke-width="24" stroke-linejoin="round"/>
+</svg>
