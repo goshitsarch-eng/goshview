@@ -7,6 +7,10 @@ goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote) by
 Lewis Orton, rewritten in Rust. It speaks TailRemote's protocol, so its viewer
 also controls computers that run the original TailRemote host.
 
+**And goshview at least has passwords.** A host can ask viewers for one of your
+choosing. TailRemote cannot: over Tailscale it asks for nothing, and its direct
+network mode takes only a passcode it generates. See [Password](#password).
+
 **This is early, unfinished software.** It has been built and tried on Linux
 (Fedora 45, aarch64) only.
 
@@ -14,7 +18,7 @@ also controls computers that run the original TailRemote host.
 
 | Program | What it does | Runs on |
 | :--- | :--- | :--- |
-| `goshview` | Viewer: see and control another computer | Linux (Wayland) |
+| `goshview` | See and control another computer, and manage sharing this one | Linux (Wayland) |
 | `goshview-host` | Host: share this computer | Linux (Wayland) |
 
 To share a macOS or Windows computer, run the original
@@ -23,7 +27,12 @@ those are not written yet.
 
 The viewer lists the machines on your tailnet that are sharing their screen and
 connects on a click. It carries picture, sound, mouse, keyboard and clipboard
-text, and switches between displays.
+text, and switches between displays. It shows how long each machine takes to
+answer, and can wake sleeping ones.
+
+The same window shares this computer, as TailRemote's does: start and stop the
+host, start it at login, copy its address or scan it as a QR code, share on the
+local network with a token, set a password, and see who is connected.
 
 What has been tried so far:
 
@@ -42,28 +51,33 @@ session**, and Hyprland support has only met a stand-in.
 
 - No browser viewer: web browsers, phones and tablets cannot connect to
   `goshview-host`.
-- Host: no settings window, file transfer, hardware video encoding, H.265 or
-  HDR. No clipboard on GNOME. Rotated displays arrive sideways.
+- Host: no file transfer, hardware video encoding, H.265 or HDR. No clipboard on
+  GNOME. Rotated displays arrive sideways.
 - Viewer: shortcuts your desktop keeps for itself (Super, Alt+Tab) are not sent
   on. It has no title bar on GNOME (Super+drag moves it, Alt+F4 closes it).
-  Video is decoded in software. It cannot wake a sleeping machine. It has never
-  been compiled for macOS or Windows.
+  It has never been compiled for macOS or Windows. Decoding video on the GPU has
+  only been tried on an Apple M5.
+- TailRemote's in-app updates and Omarchy theming.
+- Waking and starting at login have only been tried against stand-ins: no
+  sleeping computer has been woken, and no real login has started the host.
 
 ## Memory and CPU use
 
-On a moving picture, goshview's viewer used **about a quarter of the memory** of
-TailRemote's browser viewer and **about five times the CPU**: Chrome decodes
-video on the graphics hardware, and goshview decodes in software. The two hosts
-were close.
+On a moving picture, goshview's viewer used **less than a third of the memory**
+of TailRemote's browser viewer and **slightly more CPU**: both decode video on
+the graphics hardware. On a still picture it used less than half the CPU. The
+two hosts were close.
+
+Close numbers or not, goshview at least has [passwords](#password).
 
 **Viewers**, both watching the TailRemote Linux host:
 
 | | TailRemote in Chrome 159 | goshview |
 | :--- | ---: | ---: |
-| CPU, moving picture | 11% | 56% |
+| CPU, moving picture | 11% | 13% |
 | CPU, still picture | 5% | 2% |
-| Memory, moving picture | 511 MB | 131 MB |
-| Memory, still picture | 499 MB | 135 MB |
+| Memory, moving picture | 507 MB | 149 MB |
+| Memory, still picture | 489 MB | 154 MB |
 | Graphics buffers, moving picture | 20 MB | 48 MB |
 | Graphics buffers, still picture | 20 MB | 32 MB |
 
@@ -71,17 +85,18 @@ were close.
 
 | | TailRemote (C) | goshview-host |
 | :--- | ---: | ---: |
-| CPU, moving picture | 48% | 42% |
-| CPU, still picture | 0.9% | 0.5% |
+| CPU, moving picture | 56% | 50% |
+| CPU, still picture | 1.0% | 0.6% |
 | CPU, nobody connected | 0.0% | 0.0% |
-| Memory, moving picture | 60 MB | 57 MB |
-| Memory, still picture | 51 MB | 49 MB |
-| Memory, nobody connected | 4 MB | 4 MB |
+| Memory, moving picture | 60 MB | 63 MB |
+| Memory, still picture | 63 MB | 63 MB |
+| Memory, nobody connected | 5 MB | 10 MB |
 
-How this was measured, on 2026-12-28:
+How this was measured, on 2026-12-29, before passwords, Wake-on-LAN and the
+window for sharing were added:
 
 - A MacBook Air (M5) running Fedora 45. Each figure is the median of three
-  30-second runs.
+  30-second runs, except memory with nobody connected, the median of six.
 - CPU is the share of one core. Memory is PSS, added up over every process of the
   program. Graphics buffers are counted by the graphics driver, separately.
 - The shared screen was 1920×1080 in a headless sway, showing a 30 fps test
@@ -89,13 +104,15 @@ How this was measured, on 2026-12-28:
 - Both viewers had the same window size, sound on, and a 20 Mbps limit, which is
   goshview's default. TailRemote's page sets no limit by default. Left like
   that, it received 22 Mbps instead of 11, and on the moving picture Chrome's
-  CPU use rose from 11% to 14% and the host's from 53% to 60%.
+  CPU use rose from 11% to 15% and the host's from 55% to 59%.
 - Both ends ran on the one machine, so no real network was involved.
 
 What these figures do not show:
 
 - Chrome was started just for the test. If you already have it open, one more tab
   costs less memory than this.
+- Without a VA-API driver goshview decodes on the CPU, which on this machine took
+  56% on the moving picture.
 - Both hosts encoded in software. TailRemote's can use video hardware on machines
   where it supports it, which `goshview-host` cannot.
 - TailRemote's macOS and Windows hosts were not measured.
@@ -105,10 +122,14 @@ What these figures do not show:
 - `goshview-host` **does not notice a locked screen**, so it does not turn
   viewers away then, as TailRemote does.
 - Over Tailscale, anyone your tailnet's rules let reach port 7443 can control the
-  computer. Nothing asks you to approve a connection.
+  computer. Nothing asks you to approve a connection. To ask them for a
+  [password](#password), set one.
+- Waking takes no password. Anyone your tailnet's rules let reach the host can
+  ask it to send a wake packet to a network card they name.
 - `--direct` mode is unencrypted HTTP, so anyone watching the network can take
-  the token. Use it only on a network you trust.
-- The viewer keeps the tokens of hosts it remembers unencrypted in
+  the token, and the password too if you set one. Use it only on a network you
+  trust, with a password you use nowhere else.
+- The viewer keeps the tokens and passwords of hosts it remembers unencrypted in
   `~/.config/goshview/viewer.json`, readable only by you.
 
 ## Build
@@ -129,12 +150,15 @@ Running it needs:
 - `libopenh264` (Fedora's `openh264`; the `noopenh264` stand-in does not work)
 - PipeWire
 - a Vulkan driver, for the viewer
+- optionally libva and a VA-API driver, for the viewer to decode video on the
+  GPU. Without them it decodes on the CPU, as it does when
+  `GOSHVIEW_SOFTWARE_DECODE=1` is set.
 - Tailscale, for the machine list and for Tailscale mode
 
 ## Run
 
 ```sh
-target/release/goshview                  # pick a machine and click it
+target/release/goshview                  # the window: connect, or share
 target/release/goshview --list           # print the machines found
 target/release/goshview ADDRESS          # connect straight to one
 
@@ -146,6 +170,47 @@ In Tailscale mode the host runs `tailscale serve` to offer itself on port 7443,
 which needs HTTPS certificates enabled for your tailnet.
 `goshview-host --help` lists the other options.
 
+### Sharing from the window or the command line
+
+"Start sharing" in the window runs the host in the background, as the systemd
+user service `goshview-host.service`. The same can be done in a terminal:
+
+```sh
+goshview-host start | stop | status
+goshview-host direct on [--port N] | off | rotate-token | port N | status | token
+goshview-host password set | clear
+goshview-host wake NAME|MAC [--broadcast ADDRESS]
+goshview-host settings                    # open the window
+```
+
+The service runs the `goshview-host` that sits beside the program that started
+it, so keep the two together. TailRemote's host uses the same ports: stop it
+before sharing with goshview.
+
+A sleeping computer is listed once goshview has seen it awake, running goshview
+or TailRemote, and can be woken only if its firmware and network card allow
+Wake-on-LAN.
+
+### Password
+
+A `goshview-host` can ask viewers for a password, on top of the tailnet or the
+direct mode token. None is asked until you set one.
+
+```sh
+target/release/goshview-host password set     # typed twice, not shown
+target/release/goshview-host password clear   # stop asking
+```
+
+The window has the same under "Share this computer".
+
+A running host takes up the change within a second, and a new password drops
+whoever is connected. The host keeps only an Argon2id hash of it.
+
+The viewer asks for the password the first time and remembers it. It sends one
+only to a host that asks, so it connects to TailRemote hosts as before. TailRemote
+hosts cannot be given a password this way, and TailRemote's own viewers cannot
+give one.
+
 ## Test
 
 ```sh
@@ -154,7 +219,8 @@ tools/test.sh             # everything, inside a private headless sway
 ```
 
 `tools/test.sh` also needs sway, swaybg, WirePlumber, grim, wev,
-xdg-desktop-portal, xdg-desktop-portal-wlr and gdbus.
+xdg-desktop-portal, xdg-desktop-portal-wlr and gdbus. The tests of GPU decoding
+skip where VA-API cannot decode, unless `GOSHVIEW_REQUIRE_VAAPI=1` is set.
 
 ## Where things are
 

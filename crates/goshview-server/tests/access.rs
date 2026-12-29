@@ -239,7 +239,6 @@ fn unknown_paths_are_not_found() {
     let host = setup().start();
     for (path, message) in [
         ("/api/nothing", "Endpoint not implemented"),
-        ("/api/wake", "Endpoint not implemented"),
         ("/api/update/install", "Endpoint not implemented"),
         ("/api/auth", "Endpoint not implemented"),
         ("/", "Not found"),

@@ -23,6 +23,9 @@
 //! know the key in `local.key`, and viewers on the tailnet whose requests
 //! `tailscale serve` forwards. The optional direct network listener is plain
 //! HTTP for the local network, protected by a token that has to be typed once.
+//!
+//! A password set with [`Settings::set_password`] is asked for on top of either,
+//! of everyone but programs on the host.
 
 #![forbid(unsafe_code)]
 
@@ -30,25 +33,30 @@ mod access;
 pub mod backend;
 mod config;
 mod http;
+pub mod local;
 mod pacer;
+mod password;
 mod peers;
 mod proxy_peer;
 mod ratelimit;
 mod routes;
 mod server;
+pub mod service;
 mod sessions;
 pub mod settings;
 pub mod tailscale;
 pub mod token;
+mod wol;
 
 use std::sync::{Mutex, MutexGuard};
 
 pub use backend::{Backend, CloseReason, Error, Session};
 pub use config::{Limits, ServerConfig};
 pub use peers::{Https, PeerRequest, PeerResponse, PeerTransport};
-pub use server::{Server, ServerHandle, Services};
+pub use server::{Server, ServerHandle, Services, direct_urls};
 pub use settings::{DirectSettings, Settings};
 pub use tailscale::Tailscale;
+pub use wol::{Lan, SystemLan, look_around, wake_from_here};
 
 /// Locks a mutex, carrying on if a thread panicked while holding it: nothing
 /// here is left half changed.

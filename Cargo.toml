@@ -27,6 +27,15 @@ codegen-units = 1
 strip = true
 
 # Unoptimized cryptography is slow enough to distort timing in debug builds.
+# Hashing a password is slow by design and many times slower unoptimised.
+[profile.dev.package.argon2]
+opt-level = 3
+debug = false
+
+[profile.dev.package.blake2]
+opt-level = 3
+debug = false
+
 [profile.dev.package."*"]
 opt-level = 2
 # Without this the viewer's debug build is most of a gigabyte.

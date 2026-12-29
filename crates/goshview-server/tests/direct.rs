@@ -499,6 +499,7 @@ fn an_unusable_configured_token_is_an_error() {
     let services = goshview_server::Services {
         tailscale: setup.tailscale.clone(),
         peers: setup.peers.clone(),
+        lan: setup.lan.clone(),
     };
     let result =
         goshview_server::Server::start_with(setup.config.clone(), setup.backend.clone(), services);

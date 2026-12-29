@@ -14,12 +14,14 @@ use crate::backend::{Backend, CloseReason, Error};
 use crate::config::ServerConfig;
 use crate::http::Listener;
 use crate::pacer::Pacer;
+use crate::password::Guard;
 use crate::peers::{Https, PeerTransport, Peers};
 use crate::ratelimit::RateLimiter;
 use crate::routes::{Front, Unlocking};
 use crate::sessions::Sessions;
 use crate::settings::{self, Settings};
 use crate::tailscale::{self, Tailscale};
+use crate::wol::{Lan, SystemLan};
 use crate::{lock, token};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -34,6 +36,7 @@ const DRAIN: Duration = Duration::from_secs(2);
 pub struct Services {
     pub tailscale: Arc<dyn Tailscale>,
     pub peers: Arc<dyn PeerTransport>,
+    pub lan: Arc<dyn Lan>,
 }
 
 impl Services {
@@ -42,6 +45,7 @@ impl Services {
         Self {
             tailscale: Arc::new(tailscale::Cli::system()),
             peers: Arc::new(Https),
+            lan: Arc::new(SystemLan),
         }
     }
 }
@@ -77,6 +81,7 @@ pub(crate) struct App {
     pub backend: Arc<dyn Backend>,
     pub tailscale: Arc<dyn Tailscale>,
     pub transport: Arc<dyn PeerTransport>,
+    pub lan: Arc<dyn Lan>,
     pub settings: Settings,
     /// The main listener's port.
     pub port: u16,
@@ -95,6 +100,10 @@ pub(crate) struct App {
     direct_control: Mutex<()>,
     pub sessions: Sessions,
     pub limiter: RateLimiter,
+    /// `None` asks viewers for no password.
+    pub password: Mutex<Option<Guard>>,
+    /// Apart from the token's limiter, which knowing the token relaxes.
+    pub password_limiter: RateLimiter,
     pub peers: Peers,
     pub unlock: Unlocking,
     pub pacer: Arc<Pacer>,
@@ -334,6 +343,35 @@ impl App {
         }
     }
 
+    /// Takes up a password set, changed or removed while running. One that
+    /// cannot be read leaves things as they were.
+    fn refresh_password(&self) {
+        let Ok(hash) = self.settings.password_hash() else {
+            return;
+        };
+        let mut password = lock(&self.password);
+        if password.as_ref().map(|guard| &guard.hash) == hash.as_ref() {
+            return;
+        }
+        let Ok(guard) = hash.map(Guard::new).transpose() else {
+            return;
+        };
+        let demanded = guard.is_some();
+        *password = guard;
+        drop(password);
+        if demanded {
+            // Whoever is connected has not given it.
+            self.password_limiter.clear();
+            self.sessions.close_where(CloseReason::Revoked, |_| true);
+            if let Some(listener) = lock(&self.main).as_ref() {
+                listener.disconnect(None);
+            }
+            if let Some(listener) = lock(&self.direct).listener.as_ref() {
+                listener.disconnect(None);
+            }
+        }
+    }
+
     /// Closes the sessions that are over. See [`Sessions::reap`].
     pub fn reap(&self) {
         if self.sessions.reap(&self.config.limits) {
@@ -354,6 +392,7 @@ impl App {
             if self.stopping.load(Ordering::SeqCst) {
                 break;
             }
+            self.refresh_password();
             self.sessions.reap(&self.config.limits);
             self.report_activity();
             let periodic = checked.elapsed() >= RECHECK;
@@ -377,6 +416,20 @@ fn share_url(bind: Ipv4Addr, port: u16, token: &str) -> String {
         bind
     };
     format!("http://{address}:{port}/t/{token}")
+}
+
+/// The addresses a viewer on the local network could type, best first.
+pub fn direct_urls(port: u16, token: &str) -> Vec<String> {
+    let mut addresses = lan_addresses();
+    // Tunnels and containers after the local network.
+    addresses.sort_by_key(|address| !address.is_private());
+    if addresses.is_empty() {
+        addresses.push(Ipv4Addr::LOCALHOST);
+    }
+    addresses
+        .into_iter()
+        .map(|address| format!("http://{address}:{port}/t/{token}"))
+        .collect()
 }
 
 /// The IPv4 addresses of the interfaces that are up, loopback aside.
@@ -447,6 +500,17 @@ impl Server {
         }
         let direct_mode = config.direct_mode;
         let settings = Settings::new(&config.settings_dir);
+        // Refusing to start beats sharing without the password asked for.
+        let password = settings
+            .password_hash()
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("cannot read the password file: {error}"),
+                )
+            })?
+            .map(Guard::new)
+            .transpose()?;
         let status = if direct_mode {
             tailscale::Status::default()
         } else {
@@ -483,7 +547,13 @@ impl Server {
             true => String::new(),
             false => token::random_hex::<32>()?,
         };
-        if !direct_mode && let Err(error) = settings.write_local_key(&local_key) {
+        // What programs on the host prove themselves with, and where they find
+        // us. Direct mode takes no orders from them and writes nothing.
+        if !direct_mode
+            && let Err(error) = settings
+                .write_local_key(&local_key)
+                .and_then(|()| settings.write_local_port(port))
+        {
             eprintln!("[settings] cannot write the local key: {error}");
         }
         let device_id = match direct_mode {
@@ -504,6 +574,7 @@ impl Server {
             backend,
             tailscale: services.tailscale,
             transport: services.peers,
+            lan: services.lan,
             settings,
             port,
             local_key,
@@ -523,6 +594,8 @@ impl Server {
             direct_control: Mutex::new(()),
             sessions: Sessions::default(),
             limiter: RateLimiter::default(),
+            password: Mutex::new(password),
+            password_limiter: RateLimiter::default(),
             peers: Peers::default(),
             unlock: Unlocking::default(),
             stopping: AtomicBool::new(false),
@@ -581,6 +654,11 @@ impl Server {
                 .spawn(move || keeper.keep_house(wrong))?,
         );
         Ok(server)
+    }
+
+    /// Whether viewers are asked for a password.
+    pub fn has_password(&self) -> bool {
+        lock(&self.app.password).is_some()
     }
 
     /// The main listener's port.

@@ -9,6 +9,8 @@
 //! - **Tailnet**: everything else on the loopback listener. It must come from
 //!   the Tailscale daemon, name this host's MagicDNS name and be forwarded for
 //!   a tailnet address.
+//!
+//! A host with a password asks Direct and Tailnet requests for it as well.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
@@ -16,6 +18,7 @@ use std::time::Instant;
 
 use goshview_proto::api;
 
+use crate::backend::Error;
 use crate::http::{Head, Request, Response};
 use crate::lock;
 use crate::ratelimit::{Attempt, RetryAfter};
@@ -184,6 +187,78 @@ pub(crate) fn sign_in(app: &App, caller: Caller, request: &mut Request<'_>) -> R
         ),
         Attempt::Limited(wait) => limited(wait),
         Attempt::Rejected(_) => Response::auth_required(401, "Invalid access token."),
+    }
+}
+
+fn password_refusal(status: u16, message: &str, code: &'static str) -> Response {
+    Response::from(Error::new(status, message).with_code(code))
+}
+
+fn password_limited(wait: RetryAfter) -> Response {
+    password_refusal(
+        429,
+        "Too many wrong passwords. Try again in a minute.",
+        api::error_code::PASSWORD_LIMITED,
+    )
+    .header("Retry-After", wait.to_string())
+}
+
+/// The password check of a request from anywhere but the host itself. The
+/// device probe, by which viewers find hosts, needs none. Nor does a tailnet
+/// caller asking to have a neighbour woken: hosts ask that of each other and
+/// have no way to give a password.
+pub(crate) fn check_password(app: &App, caller: Caller, head: &Head) -> Result<(), Response> {
+    let open = head.path == "/api/device" || (head.path == "/api/wake" && !caller.direct);
+    if caller.local || open || !head.path.starts_with("/api/") {
+        return Ok(());
+    }
+    let password = lock(&app.password);
+    let known = password.as_ref().is_none_or(|guard| {
+        head.cookie(api::PASSWORD_COOKIE)
+            .is_some_and(|cookie| token::secret_eq(cookie, &guard.key))
+    });
+    known.then_some(()).ok_or_else(|| {
+        password_refusal(
+            401,
+            "This host needs a password.",
+            api::error_code::PASSWORD_REQUIRED,
+        )
+    })
+}
+
+/// `POST /api/password`: exchanges the password for the cookie.
+pub(crate) fn sign_in_password(app: &App, caller: Caller, request: &mut Request<'_>) -> Response {
+    let limiter = &app.password_limiter;
+    if let Some(wait) = limiter.retry_after(caller.address, Instant::now()) {
+        return password_limited(wait);
+    }
+    let body = match request.body.read_all(4096) {
+        Ok(body) => body,
+        Err(error) => return crate::routes::body_error(error),
+    };
+    let candidate = serde_json::from_slice::<api::PasswordRequest>(&body)
+        .map(|request| request.password)
+        .unwrap_or_default();
+    let Some(guard) = lock(&app.password).clone() else {
+        return Response::done();
+    };
+    // The limiter's lock makes attempts take turns, so that many at once cost
+    // no more memory than one.
+    match limiter.attempt(caller.address, Instant::now(), true, || {
+        guard.verify(&candidate)
+    }) {
+        Attempt::Accepted => Response::done().header(
+            "Set-Cookie",
+            format!(
+                "{}={}; HttpOnly; SameSite=Strict; Path=/",
+                api::PASSWORD_COOKIE,
+                guard.key
+            ),
+        ),
+        Attempt::Limited(wait) | Attempt::Rejected(Some(wait)) => password_limited(wait),
+        Attempt::Rejected(None) => {
+            password_refusal(401, "Wrong password.", api::error_code::PASSWORD_INCORRECT)
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-//! A one-line text field, enough for an address or a token.
+//! A one-line text field, enough for an address, a token or a password.
 
 use gpui::{
     Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, SharedString, Window,
@@ -17,6 +17,8 @@ pub struct TextField {
     focus: FocusHandle,
     /// Where Tab goes.
     pub next: Option<FocusHandle>,
+    /// Shows dots instead of what is typed.
+    pub secret: bool,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -28,6 +30,7 @@ impl TextField {
             placeholder: placeholder.into(),
             focus: cx.focus_handle(),
             next: None,
+            secret: false,
         }
     }
 
@@ -89,12 +92,17 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
         let empty = self.content.is_empty();
+        let typed = if self.secret {
+            "•".repeat(self.content.chars().count())
+        } else {
+            self.content.clone()
+        };
         let shown: SharedString = if empty && !focused {
             self.placeholder.clone()
         } else if focused {
-            format!("{}▏", self.content).into()
+            format!("{typed}▏").into()
         } else {
-            self.content.clone().into()
+            typed.into()
         };
         div()
             .track_focus(&self.focus)

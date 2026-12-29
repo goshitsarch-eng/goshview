@@ -277,6 +277,7 @@ fn what_a_backend_lacks_is_said_so() {
     let services = Services {
         tailscale: fixture.tailscale.clone(),
         peers: fixture.peers.clone(),
+        lan: fixture.lan.clone(),
     };
     let server = Server::start_with(fixture.config.clone(), Arc::new(Bare), services).unwrap();
     let call = |method: &str, path: &str| {
@@ -348,6 +349,7 @@ fn peers_are_the_hosts_that_answer() {
             tailscale,
             backend,
             peers,
+            lan,
             dir,
         } = host;
         drop(server);
@@ -356,6 +358,7 @@ fn peers_are_the_hosts_that_answer() {
             tailscale,
             backend,
             peers,
+            lan,
             dir,
         }
         .start()

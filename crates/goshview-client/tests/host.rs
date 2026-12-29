@@ -18,7 +18,7 @@ use goshview_media::{
 use goshview_proto::api;
 use goshview_proto::input::HostMessage;
 use goshview_rtc::session::ViewerEvent;
-use goshview_server::{Server, ServerConfig};
+use goshview_server::{Server, ServerConfig, Settings};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -118,7 +118,7 @@ impl Drop for Scratch {
 
 struct Running {
     server: Server,
-    _settings: Scratch,
+    settings: Scratch,
 }
 
 /// A host in direct network mode, listening only on loopback.
@@ -139,10 +139,7 @@ fn serve(name: &str) -> Running {
         ..ServerConfig::default()
     };
     let server = Server::start(config, backend).unwrap();
-    Running {
-        server,
-        _settings: settings,
-    }
+    Running { server, settings }
 }
 
 fn video(events: &Receiver<ViewerEvent>) {
@@ -154,6 +151,52 @@ fn video(events: &Receiver<ViewerEvent>) {
             _ => continue,
         }
     }
+}
+
+#[test]
+fn gives_the_password_when_asked() {
+    let running = serve("password");
+    let port = running.server.port();
+    let address = Address::parse(&format!("127.0.0.1:{port}/t/AB12CD")).unwrap();
+
+    // Nothing to give where nothing is asked.
+    let host = Host::new(address.clone());
+    host.connect_with(Some("unused")).unwrap();
+    assert!(!host.used_password());
+
+    Settings::new(&running.settings.0)
+        .set_password("correct horse")
+        .unwrap();
+    let end = Instant::now() + WAIT;
+    while !running.server.has_password() {
+        assert!(Instant::now() < end, "the password was not taken up");
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let without = Host::new(address.clone()).connect();
+    assert!(matches!(&without, Err(error) if error.needs_password() && !error.wrong_password()));
+    let wrong = Host::new(address.clone()).connect_with(Some("battery staple"));
+    assert!(matches!(&wrong, Err(error) if error.wrong_password()));
+
+    let host = Arc::new(Host::new(address));
+    assert_eq!(
+        host.connect_with(Some("correct horse")).unwrap().name,
+        "desk"
+    );
+    assert!(host.used_password());
+    // Both cookies go with what follows.
+    let options = CallOptions {
+        display_id: "FAKE-1".into(),
+        client_id: "test".into(),
+        ..CallOptions::default()
+    };
+    let (send, events) = mpsc::channel();
+    let call = Call::start(Arc::clone(&host), &options, move |event| {
+        let _ = send.send(event);
+    })
+    .unwrap();
+    video(&events);
+    call.end().unwrap();
 }
 
 #[test]

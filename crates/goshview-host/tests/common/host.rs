@@ -79,6 +79,7 @@ impl Host {
         let services = Services {
             tailscale: Arc::new(LoopbackTailnet),
             peers: Arc::new(NoPeers),
+            lan: Arc::new(goshview_server::SystemLan),
         };
         let server = Server::start_with(config, backend.clone(), services).unwrap();
         backend.attach(server.handle());

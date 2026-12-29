@@ -1,5 +1,6 @@
-//! What the host keeps between runs: `settings.json` and `local.key` in the
-//! settings directory, private to the user.
+//! What the host keeps between runs: `settings.json`, `local.key` and, if one
+//! is set, the hash of its `password` in the settings directory, private to the
+//! user.
 //!
 //! Programs on the host, such as a command line tool, use [`Settings`] to read
 //! the local key and the saved direct network settings.
@@ -10,10 +11,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::token;
+use crate::wol::{self, Remembered};
+use crate::{password, token};
 
 const FILE: &str = "settings.json";
 const LOCAL_KEY: &str = "local.key";
+const PASSWORD: &str = "password";
+const LOCAL_PORT: &str = "local.port";
+/// The network cards of hosts seen before, as TailRemote keeps them.
+const WAKE_CACHE: &str = "peer-wol-cache.json";
+const LARGEST_CACHE: u64 = 512 * 1024;
 const LOCAL_KEY_DIGITS: usize = 64;
 const LARGEST: u64 = 64 * 1024;
 
@@ -33,7 +40,7 @@ pub fn default_dir() -> PathBuf {
 
 /// Whether the direct network listener may use `port` on a host whose main
 /// listener is on `host_port`.
-pub(crate) fn valid_direct_port(port: u64, host_port: u16) -> Option<u16> {
+pub fn valid_direct_port(port: u64, host_port: u16) -> Option<u16> {
     let port = u16::try_from(port).ok()?;
     (port >= 1024
         && port != goshview_proto::api::DEFAULT_HTTPS_PORT
@@ -112,6 +119,83 @@ impl Settings {
         })
     }
 
+    /// The hash of the password viewers must give, `None` if none is set.
+    /// Unlike the other settings, one that is there but cannot be trusted is an
+    /// error: taking it for no password would let everyone in.
+    pub fn password_hash(&self) -> io::Result<Option<String>> {
+        let path = self.dir.join(PASSWORD);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+        check_dir(&self.dir, false)?;
+        let file = open_owned(&path)?;
+        make_private(&file)?;
+        let mut text = String::new();
+        file.take(1024).read_to_string(&mut text)?;
+        let hash = text.trim_end();
+        if !password::is_hash(hash) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a password hash",
+            ));
+        }
+        Ok(Some(hash.to_owned()))
+    }
+
+    /// Has viewers give `password` from now on. A running host takes it up
+    /// within a second.
+    pub fn set_password(&self, password: &str) -> io::Result<()> {
+        let hash = password::hash(password)?;
+        let _lock = self.lock(PASSWORD)?;
+        write_atomically(&self.dir.join(PASSWORD), format!("{hash}\n").as_bytes())
+    }
+
+    /// Stops asking viewers for a password.
+    pub fn clear_password(&self) -> io::Result<()> {
+        let _lock = self.lock(PASSWORD)?;
+        match fs::remove_file(self.dir.join(PASSWORD)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// The hosts that could be woken, the latest seen first.
+    pub(crate) fn remembered(&self) -> Vec<Remembered> {
+        let read = || -> Option<Vec<Remembered>> {
+            check_dir(&self.dir, false).ok()?;
+            let file = open_owned(&self.dir.join(WAKE_CACHE)).ok()?;
+            make_private(&file).ok()?;
+            let mut text = Vec::new();
+            file.take(LARGEST_CACHE).read_to_end(&mut text).ok()?;
+            serde_json::from_slice(&text).ok()
+        };
+        read()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(Remembered::usable)
+            .collect()
+    }
+
+    /// Notes what `seen` hosts have to be woken by.
+    pub(crate) fn remember(&self, seen: Vec<Remembered>) -> io::Result<()> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let _lock = self.lock(WAKE_CACHE)?;
+        let mut hosts = self.remembered();
+        for host in seen.into_iter().filter_map(Remembered::usable) {
+            hosts.retain(|old| {
+                !(old.id == host.id && !host.id.is_empty()
+                    || old.dns == host.dns && !host.dns.is_empty())
+            });
+            hosts.insert(0, host);
+        }
+        hosts.truncate(wol::MOST_REMEMBERED);
+        write_atomically(&self.dir.join(WAKE_CACHE), &serde_json::to_vec(&hosts)?)
+    }
+
     /// Which way of sharing the user last looked at.
     pub fn share_tab_is_direct(&self) -> bool {
         self.read().get("shareTab").and_then(Value::as_str) == Some("direct")
@@ -153,6 +237,20 @@ impl Settings {
         file.take(257).read_to_string(&mut text).ok()?;
         let key = text.trim_end_matches(['\n', '\r', ' ', '\t']);
         is_local_key(key).then(|| key.to_owned())
+    }
+
+    /// The port a host last said it listens on.
+    pub fn local_port(&self) -> Option<u16> {
+        check_dir(&self.dir, false).ok()?;
+        let file = open_owned(&self.dir.join(LOCAL_PORT)).ok()?;
+        let mut text = String::new();
+        file.take(16).read_to_string(&mut text).ok()?;
+        text.trim().parse().ok().filter(|port| *port > 0)
+    }
+
+    pub(crate) fn write_local_port(&self, port: u16) -> io::Result<()> {
+        let _lock = self.lock(LOCAL_PORT)?;
+        write_atomically(&self.dir.join(LOCAL_PORT), format!("{port}\n").as_bytes())
     }
 
     pub(crate) fn write_local_key(&self, key: &str) -> io::Result<()> {

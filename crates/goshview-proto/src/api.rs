@@ -8,6 +8,8 @@
 //! | Method and path | Request | Response |
 //! | :--- | :--- | :--- |
 //! | `POST /api/auth` | [`AuthRequest`] | [`Empty`] and the [`AUTH_COOKIE`] |
+//! | `POST /api/password` | [`PasswordRequest`] | [`Empty`] and the [`PASSWORD_COOKIE`] (goshview hosts only) |
+//! | `POST /api/wake` | [`WakeRequest`] | [`WakeResponse`] |
 //! | `POST /api/unlock` | [`UnlockRequest`] | [`Empty`] |
 //! | `GET /api/device` | | [`Device`] |
 //! | `GET /api/status` | | [`Status`] |
@@ -48,6 +50,9 @@ pub const DEFAULT_DIRECT_PORT: u16 = 7444;
 pub const LOCAL_KEY_HEADER: &str = "X-TailRemote-Local";
 /// The cookie that authenticates requests on the direct network listener.
 pub const AUTH_COOKIE: &str = "tr_auth";
+/// Proves that a host's password was given. A goshview addition, which
+/// TailRemote has no part of.
+pub const PASSWORD_COOKIE: &str = "goshview_password";
 /// `0` on a [`Peer`] list that is still being collected, `1` when complete.
 pub const DISCOVERY_COMPLETE_HEADER: &str = "X-Discovery-Complete";
 
@@ -83,6 +88,12 @@ pub mod error_code {
     pub const UNLOCK_INCORRECT: &str = "unlock-incorrect";
     /// The password was right but the screen stayed locked.
     pub const UNLOCK_FAILED: &str = "unlock-failed";
+    /// The host has a password: send it to `POST /api/password` first.
+    pub const PASSWORD_REQUIRED: &str = "password-required";
+    /// That is not the host's password.
+    pub const PASSWORD_INCORRECT: &str = "password-incorrect";
+    /// Too many wrong passwords.
+    pub const PASSWORD_LIMITED: &str = "password-limited";
 }
 
 /// Text a host sends on the `input` data channel before it closes a session.
@@ -116,6 +127,19 @@ pub struct Empty {}
 pub struct AuthRequest {
     /// The direct network token. Case, spaces and dashes do not matter.
     pub token: String,
+}
+
+/// The password a goshview host asks for, not to be mistaken for the screen
+/// password of [`UnlockRequest`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordRequest {
+    pub password: String,
+}
+
+impl std::fmt::Debug for PasswordRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PasswordRequest { .. }")
+    }
 }
 
 /// The body must hold `password` and nothing else.
@@ -288,6 +312,61 @@ pub struct Device {
     /// The caller has a session on this host.
     #[serde(default)]
     pub viewing: bool,
+    /// The host's network cards, by which it can be woken. Told over the
+    /// tailnet only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lan: Vec<LanInterface>,
+}
+
+/// A network card on a local network.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LanInterface {
+    /// `aa:bb:cc:dd:ee:ff`.
+    pub mac: String,
+    pub ip: String,
+    pub broadcast: String,
+    /// As `192.168.1.0/24`.
+    pub subnet: String,
+}
+
+/// A host seen before which is offline and can be woken from this network.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WakeablePeer {
+    pub id: String,
+    pub name: String,
+    pub mac: String,
+    pub broadcast: String,
+    pub subnet: String,
+    pub device_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<String>,
+}
+
+/// `POST /api/wake`. `peer` is for programs on the host only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WakeRequest {
+    /// A name, node ID or MAC address of a host seen before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    /// Where to send, if not to every local network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WakeResponse {
+    pub ok: bool,
+    pub mac: String,
+    /// The computer that sent the packet.
+    pub via: String,
+    /// It was not this one.
+    pub relayed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +546,12 @@ pub struct Status {
     /// Only for programs on the host: it holds the access token.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct: Option<DirectStatus>,
+    /// The host's network cards, not told over the direct network.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lan: Vec<LanInterface>,
+    /// Sleeping hosts that could be woken from here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wakeable_peers: Vec<WakeablePeer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +560,9 @@ pub struct SessionSummary {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_ip: Option<String>,
+    /// What the tailnet calls the viewer. Only goshview sends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
     /// The session came in over the direct network.
     pub direct: bool,
     /// `connected` or `connecting`.

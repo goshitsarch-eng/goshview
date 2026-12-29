@@ -56,6 +56,16 @@ tree as the reference until the Rust replacement for it is proven.
   tested with xdg-desktop-portal-wlr, input only against a fake portal and EIS
   server: neither has run on a real KDE or GNOME session.
 
+- Stage 5, on Linux: the `goshview` window manages sharing as TailRemote's
+  panel does, and `goshview-host` has its commands. Both talk to a running host
+  through `goshview-server::local`, and to systemd through
+  `goshview-server::service`. The window has been driven in a headless session.
+  Starting the service and starting at login have only met a stand-in
+  `systemctl`, and Wake-on-LAN only a dummy network card. Left out: in-app
+  updates (there are no releases to fetch), Omarchy theming, opening an AI
+  command line with the troubleshooting prompt (it is copied instead) and the
+  XDG autostart fallback for systems without systemd.
+
 - Stage 4: the viewer (`goshview`) lists the machines on the tailnet that run a
   host (`goshview --list` prints them), connects on a click, shows the host's picture, plays
   its sound, sends pointer and keys, switches displays and passes clipboard
@@ -74,11 +84,18 @@ tree as the reference until the Rust replacement for it is proven.
   header on every change, and Windows rejects a whole number written with a
   decimal point. Test requests against their sources, not only the C host.
 
+  Video is decoded on the GPU through VA-API (H.264 only) and by OpenH264 where
+  that cannot be done. The tests require both to give identical pictures.
+  It has only been tried on an Apple M5 with the v4l2-request driver, not on
+  Intel, AMD or NVIDIA. In the build container on that machine, the GPU tests
+  need `LIBVA_DRIVERS_PATH=/run/host/usr/lib64/dri` and
+  `LIBVA_DRIVER_NAME=v4l2_request`. Colour conversion (`yuv` crate) and the
+  upload of each picture to GPUI are still on the CPU.
+
 Not yet done in the viewer:
 
 - Hosts reachable only by the direct network are not listed (they announce
   themselves as `_tailremote._tcp`).
-- Waking a sleeping machine, which the original offers.
 
 - Sound off Linux, and keeping it in step with the picture: each plays as it
   arrives.

@@ -4,11 +4,12 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use goshview_proto::api;
 
 use crate::tailscale::Node;
+use crate::wol::Remembered;
 use crate::{lock, settings};
 
 const PROBES_AT_ONCE: usize = 16;
@@ -29,6 +30,8 @@ pub struct PeerRequest {
     pub post: bool,
     /// The `Origin` header, for a `post`.
     pub origin: Option<String>,
+    /// JSON, sent with a `post`. Empty for none.
+    pub body: Vec<u8>,
     pub timeout: Duration,
     pub connect_timeout: Duration,
 }
@@ -72,7 +75,12 @@ impl PeerTransport for Https {
             if let Some(origin) = &request.origin {
                 post = post.header("Origin", origin);
             }
-            post.send_empty()
+            if request.body.is_empty() {
+                post.send_empty()
+            } else {
+                post.header("Content-Type", "application/json")
+                    .send(&request.body[..])
+            }
         } else {
             agent.get(&request.url).call()
         };
@@ -110,12 +118,14 @@ pub(crate) struct Peers(Arc<Shared>);
 
 impl Peers {
     /// The list, and whether it is one a whole sweep made. Starts a sweep of
-    /// `nodes` if there is no list, it is stale or `refresh` asks.
+    /// `nodes` if there is no list, it is stale or `refresh` asks. `remember`
+    /// is told what the hosts found can be woken by.
     pub fn list(
         &self,
         refresh: bool,
         nodes: impl FnOnce() -> Vec<Node>,
         transport: &Arc<dyn PeerTransport>,
+        remember: impl FnOnce(Vec<Remembered>) + Send + 'static,
     ) -> (Vec<api::Peer>, bool) {
         let shared = &self.0;
         let mut cache = lock(&shared.cache);
@@ -126,7 +136,11 @@ impl Peers {
             cache.sweeping = thread::Builder::new()
                 .name("peers".to_owned())
                 .spawn(move || {
-                    let rows = sweep(&nodes, transport.as_ref(), &sweeping.stopped);
+                    let (rows, seen): (Vec<_>, Vec<_>) =
+                        sweep(&nodes, transport.as_ref(), &sweeping.stopped)
+                            .into_iter()
+                            .unzip();
+                    remember(seen.into_iter().flatten().collect());
                     let mut cache = lock(&sweeping.cache);
                     cache.rows = rows;
                     cache.refreshed = Some(Instant::now());
@@ -158,7 +172,14 @@ impl Peers {
     }
 }
 
-fn sweep(nodes: &[Node], transport: &dyn PeerTransport, stopped: &AtomicBool) -> Vec<api::Peer> {
+/// A host found, and what it can be woken by.
+type Found = (api::Peer, Option<Remembered>);
+
+pub(crate) fn sweep(
+    nodes: &[Node],
+    transport: &dyn PeerTransport,
+    stopped: &AtomicBool,
+) -> Vec<Found> {
     let candidates: Vec<(&Node, String)> = nodes
         .iter()
         .filter(|node| {
@@ -184,31 +205,37 @@ fn sweep(nodes: &[Node], transport: &dyn PeerTransport, stopped: &AtomicBool) ->
         }
     });
     let mut rows = found.into_inner().unwrap_or_else(|e| e.into_inner());
-    rows.sort_by_cached_key(|peer| (peer.name.to_lowercase(), peer.id.clone()));
+    rows.sort_by_cached_key(|(peer, _): &Found| (peer.name.to_lowercase(), peer.id.clone()));
     rows.truncate(MOST_PEERS);
     rows
 }
 
 /// Where a peer's host would be, by name if it has one.
-fn address(node: &Node) -> Option<String> {
-    let host = if node.dns_name.is_empty() {
-        node.ipv4?.to_string()
+pub(crate) fn address(node: &Node) -> Option<String> {
+    if node.dns_name.is_empty() {
+        origin(&node.ipv4?.to_string())
     } else {
-        // Nothing that could turn the URL into another one.
-        node.dns_name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
-            .then(|| node.dns_name.clone())?
-    };
-    Some(format!("https://{host}:{}", api::DEFAULT_HTTPS_PORT))
+        origin(&node.dns_name)
+    }
 }
 
-fn probe(node: &Node, url: &str, transport: &dyn PeerTransport) -> Option<api::Peer> {
+/// The origin of the host of that name, if it is nothing that could turn a URL
+/// into another one.
+pub(crate) fn origin(host: &str) -> Option<String> {
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+    plain.then(|| format!("https://{host}:{}", api::DEFAULT_HTTPS_PORT))
+}
+
+fn probe(node: &Node, url: &str, transport: &dyn PeerTransport) -> Option<Found> {
     let start = Instant::now();
     let response = transport.request(&PeerRequest {
         url: format!("{url}/api/device"),
         post: false,
         origin: None,
+        body: Vec::new(),
         timeout: PROBE_TIMEOUT,
         connect_timeout: PROBE_CONNECT_TIMEOUT,
     })?;
@@ -230,7 +257,9 @@ fn probe(node: &Node, url: &str, transport: &dyn PeerTransport) -> Option<api::P
         "laptop" => "laptop",
         _ => "desktop",
     };
-    Some(api::Peer {
+    let lan =
+        serde_json::from_value(device.get("lan").cloned().unwrap_or_default()).unwrap_or_default();
+    let peer = api::Peer {
         id: node.id.clone(),
         device_id: Some(text("deviceId").to_owned()).filter(|id| settings::is_device_id(id)),
         name: display_name(text("name"), &node.dns_name, &node.hostname),
@@ -249,7 +278,21 @@ fn probe(node: &Node, url: &str, transport: &dyn PeerTransport) -> Option<api::P
         // Tailscale uses year 1 for never.
         last_seen: Some(node.last_seen.clone())
             .filter(|seen| !seen.is_empty() && !seen.starts_with("0001-")),
-    })
+    };
+    let host = Remembered {
+        id: peer.id.clone(),
+        device_id: peer.device_id.clone(),
+        dns: peer.dns.clone(),
+        name: peer.name.clone(),
+        device_type: peer.device_type.clone(),
+        updated_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+        lan,
+    }
+    .usable();
+    let can_wake = host.is_some();
+    Some((api::Peer { can_wake, ..peer }, host))
 }
 
 /// Tailscale's `SanitizeHostname`: what a machine's name becomes in MagicDNS.
@@ -277,7 +320,7 @@ fn sanitize_hostname(name: &str) -> String {
 
 /// The name to show for a peer: what it calls itself, unless the tailnet
 /// renamed the machine, in which case the MagicDNS label.
-fn display_name(own: &str, dns_name: &str, tailscale_name: &str) -> String {
+pub(crate) fn display_name(own: &str, dns_name: &str, tailscale_name: &str) -> String {
     let usable = |name: &str| !name.chars().any(char::is_control) && !name.trim().is_empty();
     let own = if usable(own) { own } else { "" };
     let fallback = if usable(tailscale_name) {

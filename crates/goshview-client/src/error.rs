@@ -1,5 +1,6 @@
 use std::fmt;
 
+use goshview_proto::api::error_code;
 use goshview_rtc::session::SessionError;
 
 #[derive(Debug)]
@@ -24,6 +25,30 @@ pub enum Error {
 }
 
 impl Error {
+    /// The host has a password: none was given, it was wrong, or too many wrong
+    /// ones were.
+    pub fn needs_password(&self) -> bool {
+        matches!(
+            self.code(),
+            Some(
+                error_code::PASSWORD_REQUIRED
+                    | error_code::PASSWORD_INCORRECT
+                    | error_code::PASSWORD_LIMITED
+            )
+        )
+    }
+
+    pub fn wrong_password(&self) -> bool {
+        self.code() == Some(error_code::PASSWORD_INCORRECT)
+    }
+
+    fn code(&self) -> Option<&str> {
+        match self {
+            Self::Refused { code, .. } => code.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn needs_token(&self) -> bool {
         matches!(
             self,

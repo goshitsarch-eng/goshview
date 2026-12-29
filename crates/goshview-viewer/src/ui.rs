@@ -1,6 +1,6 @@
 //! Small shared pieces of the interface.
 
-use gpui::{ElementId, SharedString, Stateful, div, prelude::*, rgb};
+use gpui::{ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
 
 pub fn button(
     id: impl Into<ElementId>,
@@ -22,6 +22,34 @@ pub fn button(
         .bg(rgb(fill))
         .hover(move |style| style.bg(rgb(hover)))
         .text_color(rgb(0xe5e7eb))
+        .child(label.into())
+}
+
+/// A box that is ticked or not, with what it is about.
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> Stateful<gpui::Div> {
+    let mark = div()
+        .w(px(16.))
+        .h(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .border_1()
+        .border_color(rgb(if on { 0x3b6fd4 } else { 0x6b7280 }))
+        .text_size(px(12.))
+        .when(on, |mark| mark.bg(rgb(0x3b6fd4)).child("✓"));
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .child(mark)
         .child(label.into())
 }
 

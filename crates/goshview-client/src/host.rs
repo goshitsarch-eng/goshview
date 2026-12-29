@@ -1,6 +1,6 @@
 //! A host's HTTP API.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use goshview_proto::api;
@@ -40,8 +40,16 @@ pub(crate) fn agent(connect_timeout: Duration, timeout: Duration) -> Agent {
 pub struct Host {
     address: Address,
     agent: Agent,
-    /// The `Cookie` header of the direct network.
-    cookie: Mutex<Option<String>>,
+    /// What the host has handed us to get in with, as `name=value`.
+    cookies: Mutex<Cookies>,
+}
+
+#[derive(Default)]
+struct Cookies {
+    /// For the direct network token.
+    token: Option<String>,
+    /// For the password.
+    password: Option<String>,
 }
 
 enum Method {
@@ -55,7 +63,7 @@ impl Host {
         Self {
             address,
             agent: agent(CONNECT_TIMEOUT, TIMEOUT),
-            cookie: Mutex::default(),
+            cookies: Mutex::default(),
         }
     }
 
@@ -66,10 +74,27 @@ impl Host {
     /// Signs in with the token the address carried, if any, and fetches the
     /// host's status.
     pub fn connect(&self) -> Result<api::Status, Error> {
+        self.connect_with(None)
+    }
+
+    /// Like [`connect`](Self::connect). `password` is sent only if the host asks
+    /// for one, which hosts other than goshview's never do.
+    pub fn connect_with(&self, password: Option<&str>) -> Result<api::Status, Error> {
         if let Some(token) = &self.address.token {
             self.sign_in(token)?;
         }
-        self.status()
+        match (self.status(), password) {
+            (Err(error), Some(password)) if error.needs_password() => {
+                self.sign_in_password(password)?;
+                self.status()
+            }
+            (result, _) => result,
+        }
+    }
+
+    /// Whether the host asked for a password and took ours.
+    pub fn used_password(&self) -> bool {
+        self.cookies().password.is_some()
     }
 
     /// Exchanges a direct network token for the cookie that later requests
@@ -78,8 +103,24 @@ impl Host {
         let request = api::AuthRequest {
             token: token.to_owned(),
         };
-        let response = self.send(Method::Post, "/api/auth", Some(to_json(&request)?))?;
-        let prefix = format!("{}=", api::AUTH_COOKIE);
+        let cookie = self.exchange("/api/auth", &request, api::AUTH_COOKIE)?;
+        self.cookies().token = Some(cookie);
+        Ok(())
+    }
+
+    fn sign_in_password(&self, password: &str) -> Result<(), Error> {
+        let request = api::PasswordRequest {
+            password: password.to_owned(),
+        };
+        let cookie = self.exchange("/api/password", &request, api::PASSWORD_COOKIE)?;
+        self.cookies().password = Some(cookie);
+        Ok(())
+    }
+
+    /// Posts a secret and returns the `name=value` of the cookie given for it.
+    fn exchange(&self, path: &str, body: &impl Serialize, name: &str) -> Result<String, Error> {
+        let response = self.send(Method::Post, path, Some(to_json(body)?))?;
+        let prefix = format!("{name}=");
         let cookie = response
             .headers()
             .get_all("set-cookie")
@@ -89,9 +130,11 @@ impl Host {
             .find(|pair| pair.strip_prefix(&prefix).is_some_and(|v| !v.is_empty()))
             .map(str::to_owned);
         let _: api::Empty = read(response)?;
-        let cookie = cookie.ok_or_else(|| Error::Protocol("no sign-in cookie".into()))?;
-        *self.cookie.lock().unwrap_or_else(PoisonError::into_inner) = Some(cookie);
-        Ok(())
+        cookie.ok_or_else(|| Error::Protocol("no sign-in cookie".into()))
+    }
+
+    fn cookies(&self) -> MutexGuard<'_, Cookies> {
+        self.cookies.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn send(
@@ -101,17 +144,21 @@ impl Host {
         body: Option<Vec<u8>>,
     ) -> Result<Response<Body>, Error> {
         let url = format!("{}{path}", self.address.origin());
-        let cookie = self
-            .cookie
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let cookie = {
+            let cookies = self.cookies();
+            [&cookies.token, &cookies.password]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
         // Windows and macOS hosts change nothing for a request without an
         // Origin naming them, which a browser adds by itself.
         let origin = self.address.web_origin();
-        let headers = cookie
-            .iter()
-            .map(|c| ("Cookie", c.as_str()))
+        let headers = (!cookie.is_empty())
+            .then_some(("Cookie", cookie.as_str()))
+            .into_iter()
             .chain((!matches!(method, Method::Get)).then_some(("Origin", origin.as_str())))
             .collect::<Vec<_>>();
         let result = match method {

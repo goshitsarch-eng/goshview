@@ -7,6 +7,7 @@ mod offer;
 mod session;
 mod status;
 mod unlock;
+mod wake;
 
 pub(crate) use direct::direct_port;
 pub(crate) use unlock::Unlocking;
@@ -42,6 +43,12 @@ impl Handler for Front {
                 return response;
             }
         }
+        if request.head.method == "POST" && request.head.path == "/api/password" {
+            return access::sign_in_password(app, caller, request);
+        }
+        if let Err(response) = access::check_password(app, caller, &request.head) {
+            return response;
+        }
         route(app, caller, request).unwrap_or_else(Response::from)
     }
 }
@@ -55,6 +62,7 @@ fn route(app: &Arc<App>, caller: Caller, request: &mut Request<'_>) -> Result<Re
         ("GET", "/api/status") => Ok(status::status(app, caller)),
         ("GET", "/api/peers") => status::peers(app, caller, request),
         ("POST", "/api/direct") => direct::change(app, caller, request),
+        ("POST", "/api/wake") => wake::wake(app, caller, request),
         ("GET" | "POST", "/api/control-state") => Ok(session::control_state(app, caller, &method)),
         ("POST", "/api/offer") => offer::offer(app, caller, request),
         ("GET" | "POST", "/api/drop-target") => files::drop_target(app, request),

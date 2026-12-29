@@ -441,6 +441,7 @@ fn a_desktop_that_is_being_viewed_is_not_viewed_back() {
             url: PROBE.to_owned(),
             post: false,
             origin: None,
+            body: Vec::new(),
             timeout: Duration::from_millis(3000),
             connect_timeout: Duration::from_millis(2000),
         }]

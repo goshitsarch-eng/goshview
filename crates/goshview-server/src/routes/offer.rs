@@ -269,6 +269,7 @@ fn is_viewed_by_us(app: &App, address: IpAddr, switch: bool) -> bool {
         url: format!("{origin}/api/control-state"),
         post: switch,
         origin: switch.then_some(origin),
+        body: Vec::new(),
         timeout: PROBE_TIMEOUT,
         connect_timeout: PROBE_CONNECT_TIMEOUT,
     });

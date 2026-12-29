@@ -8,6 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Keeps the password a host may ask of viewers.
+argon2 = "0.6"
 goshview-proto = { path = "../goshview-proto" }
 getrandom = { workspace = true }
 httparse = "1.10"

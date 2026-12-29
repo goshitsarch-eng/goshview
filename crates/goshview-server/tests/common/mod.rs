@@ -20,8 +20,8 @@ use goshview_server::backend::{
 };
 use goshview_server::tailscale::{Node, Status};
 use goshview_server::{
-    Backend, CloseReason, Error, PeerRequest, PeerResponse, PeerTransport, Server, ServerConfig,
-    Services, Session, Settings, Tailscale,
+    Backend, CloseReason, Error, Lan, PeerRequest, PeerResponse, PeerTransport, Server,
+    ServerConfig, Services, Session, Settings, Tailscale,
 };
 use serde_json::{Value, json};
 
@@ -394,11 +394,51 @@ impl PeerTransport for FakePeers {
     }
 }
 
+/// One local network, 192.168.1.0/24, and what was broadcast on it.
+pub struct FakeLan {
+    pub interfaces: Mutex<Vec<api::LanInterface>>,
+    pub sent: Mutex<Vec<(Vec<u8>, Vec<Ipv4Addr>)>>,
+}
+
+pub fn card(mac: &str, ip: &str) -> api::LanInterface {
+    let network = ip.rsplit_once('.').unwrap().0;
+    api::LanInterface {
+        mac: mac.to_owned(),
+        ip: ip.to_owned(),
+        broadcast: format!("{network}.255"),
+        subnet: format!("{network}.0/24"),
+    }
+}
+
+impl Default for FakeLan {
+    fn default() -> Self {
+        Self {
+            interfaces: Mutex::new(vec![card("02:00:00:00:00:01", "192.168.1.5")]),
+            sent: Mutex::default(),
+        }
+    }
+}
+
+impl Lan for FakeLan {
+    fn interfaces(&self) -> Vec<api::LanInterface> {
+        self.interfaces.lock().unwrap().clone()
+    }
+
+    fn broadcast(&self, packet: &[u8], to: &[Ipv4Addr]) -> std::io::Result<()> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((packet.to_vec(), to.to_vec()));
+        Ok(())
+    }
+}
+
 pub struct Setup {
     pub config: ServerConfig,
     pub tailscale: Arc<FakeTailscale>,
     pub backend: Arc<FakeBackend>,
     pub peers: Arc<FakePeers>,
+    pub lan: Arc<FakeLan>,
     pub dir: Scratch,
 }
 
@@ -417,6 +457,7 @@ pub fn setup() -> Setup {
         tailscale: Arc::default(),
         backend: Arc::default(),
         peers: Arc::default(),
+        lan: Arc::default(),
         dir,
     }
 }
@@ -435,6 +476,7 @@ impl Setup {
         let services = Services {
             tailscale: self.tailscale.clone(),
             peers: self.peers.clone(),
+            lan: self.lan.clone(),
         };
         let server =
             Server::start_with(self.config.clone(), self.backend.clone(), services).unwrap();
@@ -444,6 +486,7 @@ impl Setup {
             tailscale: self.tailscale,
             backend: self.backend,
             peers: self.peers,
+            lan: self.lan,
             dir: self.dir,
         }
     }
@@ -455,6 +498,7 @@ pub struct Host {
     pub tailscale: Arc<FakeTailscale>,
     pub backend: Arc<FakeBackend>,
     pub peers: Arc<FakePeers>,
+    pub lan: Arc<FakeLan>,
     pub dir: Scratch,
 }
 

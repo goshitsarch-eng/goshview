@@ -1,6 +1,7 @@
 //! What the viewer remembers between runs: the hosts it has used and a name for
 //! itself.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +25,10 @@ pub struct Config {
     /// a new one arrives.
     pub client_id: String,
     pub recent: Vec<Recent>,
+    /// The passwords of hosts that ask for one, by address. Kept apart from
+    /// the recent hosts, which are forgotten when there are many.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub passwords: BTreeMap<String, String>,
     /// The host's sound is not wanted.
     pub muted: bool,
 }
@@ -70,7 +75,8 @@ impl Config {
         self.recent.truncate(REMEMBERED);
     }
 
-    /// Writes the file so that only its owner can read it: it holds tokens.
+    /// Writes the file so that only its owner can read it: it holds tokens and
+    /// passwords.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let dir = path
             .parent()
@@ -95,6 +101,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_a_file_from_before_passwords() {
+        let old = r#"{"client_id":"abc","recent":[{"address":"desk","token":"AB12CD"}]}"#;
+        let config: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(config.recent[0].token.as_deref(), Some("AB12CD"));
+        assert!(config.passwords.is_empty());
+        // And writes none where there is none.
+        assert!(
+            !serde_json::to_string(&config)
+                .unwrap()
+                .contains("passwords")
+        );
+    }
+
+    #[test]
     fn remembers_hosts_privately() {
         let dir = std::env::temp_dir().join(format!("goshview-config-{}", std::process::id()));
         let file = dir.join("goshview").join("viewer.json");
@@ -110,6 +130,9 @@ mod tests {
             address: "host5".into(),
             token: Some("AB12CD".into()),
         });
+        config
+            .passwords
+            .insert("host0".into(), "correct horse".into());
         assert_eq!(config.recent.len(), REMEMBERED);
         assert_eq!(config.recent[0].address, "host5");
         config.save(&file).unwrap();
