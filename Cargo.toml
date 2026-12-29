@@ -8,6 +8,8 @@ version = "0.1.0"
 license = "AGPL-3.0-only"
 rust-version = "1.101"
 repository = "https://github.com/goshitsarch-eng/goshview"
+# None of these go to crates.io.
+publish = false
 
 [workspace.dependencies]
 goshview-opus = { path = "crates/goshview-opus" }
