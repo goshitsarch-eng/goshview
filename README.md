@@ -49,6 +49,57 @@ session**, and Hyprland support has only met a stand-in.
   Video is decoded in software. It cannot wake a sleeping machine. It has never
   been compiled for macOS or Windows.
 
+## Memory and CPU use
+
+On a moving picture, goshview's viewer used **about a quarter of the memory** of
+TailRemote's browser viewer and **about five times the CPU**: Chrome decodes
+video on the graphics hardware, and goshview decodes in software. The two hosts
+were close.
+
+**Viewers**, both watching the TailRemote Linux host:
+
+| | TailRemote in Chrome 159 | goshview |
+| :--- | ---: | ---: |
+| CPU, moving picture | 11% | 56% |
+| CPU, still picture | 5% | 2% |
+| Memory, moving picture | 511 MB | 131 MB |
+| Memory, still picture | 499 MB | 135 MB |
+| Graphics buffers, moving picture | 20 MB | 48 MB |
+| Graphics buffers, still picture | 20 MB | 32 MB |
+
+**Hosts**, both watched by the goshview viewer:
+
+| | TailRemote (C) | goshview-host |
+| :--- | ---: | ---: |
+| CPU, moving picture | 48% | 42% |
+| CPU, still picture | 0.9% | 0.5% |
+| CPU, nobody connected | 0.0% | 0.0% |
+| Memory, moving picture | 60 MB | 57 MB |
+| Memory, still picture | 51 MB | 49 MB |
+| Memory, nobody connected | 4 MB | 4 MB |
+
+How this was measured, on 2026-12-28:
+
+- A MacBook Air (M5) running Fedora 45. Each figure is the median of three
+  30-second runs.
+- CPU is the share of one core. Memory is PSS, added up over every process of the
+  program. Graphics buffers are counted by the graphics driver, separately.
+- The shared screen was 1920×1080 in a headless sway, showing a 30 fps test
+  pattern (moving) or one plain colour (still), with no sound playing on it.
+- Both viewers had the same window size, sound on, and a 20 Mbps limit, which is
+  goshview's default. TailRemote's page sets no limit by default. Left like
+  that, it received 22 Mbps instead of 11, and on the moving picture Chrome's
+  CPU use rose from 11% to 14% and the host's from 53% to 60%.
+- Both ends ran on the one machine, so no real network was involved.
+
+What these figures do not show:
+
+- Chrome was started just for the test. If you already have it open, one more tab
+  costs less memory than this.
+- Both hosts encoded in software. TailRemote's can use video hardware on machines
+  where it supports it, which `goshview-host` cannot.
+- TailRemote's macOS and Windows hosts were not measured.
+
 ## Before you share a computer
 
 - `goshview-host` **does not notice a locked screen**, so it does not turn
