@@ -9,3 +9,18 @@ repository.workspace = true
 
 [dependencies]
 goshview-proto = { path = "../goshview-proto" }
+getrandom = { workspace = true }
+httparse = "1.10"
+if-addrs = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+# The system's TLS library, to probe other hosts without building one.
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+zeroize = "1.9"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs", "process", "system"] }
+
+[dev-dependencies]
+socket2 = { workspace = true }
