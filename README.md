@@ -8,9 +8,9 @@ goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote) by
 Lewis Orton, rewritten in Rust. It speaks TailRemote's protocol, so its viewer
 also controls computers that run the original TailRemote host.
 
-**And goshview at least has passwords.** A host can ask viewers for one of your
-choosing. TailRemote cannot: over Tailscale it asks for nothing, and its direct
-network mode takes only a passcode it generates. See [Password](#password).
+goshview also adds an optional **password**: a host can ask viewers for one you
+choose, on top of your tailnet's access rules or the passcode of direct network
+mode. See [Password](#password).
 
 **This is early, unfinished software.** It has been built and tried on Linux
 (Fedora 45, aarch64) only.
@@ -106,8 +106,6 @@ On a moving picture, goshview's viewer used **less than a third of the memory**
 of TailRemote's browser viewer and **slightly more CPU**: both decode video on
 the graphics hardware. On a still picture it used less than half the CPU. The
 two hosts were close.
-
-Close numbers or not, goshview at least has [passwords](#password).
 
 **Viewers**, both watching the TailRemote Linux host:
 
