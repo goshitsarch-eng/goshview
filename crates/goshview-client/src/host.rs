@@ -106,9 +106,13 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        // Windows and macOS hosts change nothing for a request without an
+        // Origin naming them, which a browser adds by itself.
+        let origin = self.address.web_origin();
         let headers = cookie
             .iter()
             .map(|c| ("Cookie", c.as_str()))
+            .chain((!matches!(method, Method::Get)).then_some(("Origin", origin.as_str())))
             .collect::<Vec<_>>();
         let result = match method {
             Method::Get => headers
@@ -282,7 +286,77 @@ fn read<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T, Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+
     use super::*;
+
+    /// A host that records the head and body of each request.
+    fn recorder() -> (u16, mpsc::Receiver<(String, String)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (seen, requests) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let mut reader = BufReader::new(stream);
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let line = line.to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let _ = seen.send((head, String::from_utf8(body).unwrap()));
+                let _ = reader.get_mut().write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        (port, requests)
+    }
+
+    /// The original hosts refuse changes from anything that does not look like
+    /// their own page: the Origin must name the host exactly.
+    #[test]
+    fn changes_carry_the_origin_a_browser_would_send() {
+        let (port, requests) = recorder();
+        let host = Host::new(Address::parse(&format!("http://127.0.0.1:{port}")).unwrap());
+        let origin = format!("origin: http://127.0.0.1:{port}\r\n");
+        let named = format!("host: 127.0.0.1:{port}\r\n");
+
+        host.end_session("abc").unwrap();
+        let (head, _) = requests.recv().unwrap();
+        assert!(head.starts_with("delete ") && head.contains(&origin) && head.contains(&named));
+
+        host.set_clipboard("text").unwrap();
+        let (head, _) = requests.recv().unwrap();
+        assert!(
+            head.starts_with("post ") && head.contains(&origin),
+            "{head}"
+        );
+
+        // The reply here is not a status, but only the request matters.
+        let _ = host.status();
+        assert!(!requests.recv().unwrap().0.contains("origin:"));
+
+        for (typed, origin) in [
+            ("https://desk.t.ts.net", "https://desk.t.ts.net:7443"),
+            ("https://desk.t.ts.net:443", "https://desk.t.ts.net"),
+            ("http://[::1]:80", "http://[::1]"),
+        ] {
+            assert_eq!(Address::parse(typed).unwrap().web_origin(), origin);
+        }
+    }
 
     /// What the macOS and Windows hosts send a viewer: the direct network
     /// without its token, `null` text and rates with fractions.

@@ -149,6 +149,19 @@ impl Address {
     }
 }
 
+impl Address {
+    /// The `Origin` a browser would send: [`origin`](Self::origin) without the
+    /// port its scheme implies. Hosts compare it to the letter.
+    pub(crate) fn web_origin(&self) -> String {
+        let mut origin = self.origin();
+        let implied = if self.https { 443 } else { 80 };
+        if self.port == implied {
+            origin.truncate(origin.len() - format!(":{implied}").len());
+        }
+        origin
+    }
+}
+
 impl Default for Address {
     fn default() -> Self {
         Self {

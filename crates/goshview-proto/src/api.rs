@@ -140,7 +140,11 @@ pub struct OfferRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps: Option<u32>,
     /// Clamped to 1 to 50.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
     pub max_bitrate_mbps: Option<f64>,
     #[serde(default)]
     pub hdr: bool,
@@ -195,7 +199,11 @@ pub struct StreamRequest {
     /// Apply `max_bitrate_mbps`; absent means the default limit.
     #[serde(default)]
     pub update_bitrate: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
     pub max_bitrate_mbps: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_cursor: Option<bool>,
@@ -224,7 +232,11 @@ pub struct DisplaySwitchRequest {
     pub fps: Option<u32>,
     #[serde(default)]
     pub update_bitrate: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
     pub max_bitrate_mbps: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_cursor: Option<bool>,
@@ -361,6 +373,14 @@ pub struct VirtualDisplayRequest {
     pub hi_dpi: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_rate: Option<u32>,
+}
+
+/// The Windows host refuses a bitrate written with a decimal point.
+fn whole<S: serde::Serializer>(value: &Option<f64>, to: S) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(mbps) => to.serialize_some(&(mbps.round() as i64)),
+        None => to.serialize_none(),
+    }
 }
 
 /// A rate that may have a fraction, as whole hertz.
