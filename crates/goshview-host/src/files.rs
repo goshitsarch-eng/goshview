@@ -393,7 +393,13 @@ mod tests {
                         walk(&path, root, found);
                     } else {
                         let below = path.strip_prefix(root).unwrap();
-                        found.push(below.to_string_lossy().into_owned());
+                        // The expected inventories use '/' on every platform.
+                        // A literal backslash remains part of a Unix filename.
+                        found.push(
+                            below
+                                .to_string_lossy()
+                                .replace(std::path::MAIN_SEPARATOR, "/"),
+                        );
                     }
                 }
             }
