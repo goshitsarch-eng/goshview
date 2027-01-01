@@ -552,8 +552,10 @@ mod tests {
         };
         let packet = encoder.encode(&f, true).unwrap().unwrap();
         assert!(packet.keyframe);
-        let decoded = decoder.decode(packet.data).unwrap();
-        assert!(decoded.is_some());
+        // OpenH264 holds High-profile frames back by one picture until flushed.
+        let decoded =
+            decoder.decode(packet.data).unwrap().is_some() || decoder.flush().unwrap().is_some();
+        assert!(decoded);
     }
 
     #[cfg(target_os = "windows")]
@@ -593,6 +595,9 @@ mod tests {
                 got_frame = true;
                 break;
             }
+        }
+        if !got_frame {
+            got_frame = decoder.flush().unwrap().is_some();
         }
         assert!(
             got_frame,

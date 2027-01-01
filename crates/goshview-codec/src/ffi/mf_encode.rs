@@ -820,6 +820,7 @@ mod tests {
             cursor_shape: None,
         };
         let mut dec = crate::decode::Decoder::software_for(Codec::H264).unwrap();
+        let mut decoded = 0usize;
         for i in 0..10 {
             if i == 5 {
                 enc.set_bitrate(4_000_000).unwrap();
@@ -829,8 +830,14 @@ mod tests {
             if i == 0 || i == 6 {
                 assert_eq!(key, Some(true), "frame {i} should be keyframe");
             }
-            assert!(dec.decode(enc.output()).unwrap().is_some());
+            if dec.decode(enc.output()).unwrap().is_some() {
+                decoded += 1;
+            }
         }
+        while dec.flush().unwrap().is_some() {
+            decoded += 1;
+        }
+        assert_eq!(decoded, 10);
         for requested in [66u8, 77, 100] {
             let mut e =
                 MfEncoder::open(Codec::H264, 320, 240, 30, 2_000_000, requested, false).unwrap();
