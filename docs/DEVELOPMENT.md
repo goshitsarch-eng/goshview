@@ -92,11 +92,16 @@ bash packaging/ci/deliver.sh "$HOME/Desktop/Goshview-$(date +%Y%m%d-%H%M%S)"
 ```
 
 Leave this running until the downloads finish. The helper creates a temporary
-local private key and sends only its public certificate to the workflow.
+in-memory key and sends only its public certificate to the workflow.
 Each runner uploads one encrypted archive with one-day retention. The helper
 downloads, decrypts and verifies package checksums, then removes the temporary
 key on exit. An interrupted delivery requires a fresh build. Keep the output
-private. No release is created.
+private. The helper creates no release.
+
+For a tagged build, match the run SHA to the version tag, prepare a draft on
+that tag, then attach the verified packages, checksums and notices from a
+trusted maintainer machine. Keep the build jobs read-only. Confirm permission
+to distribute the compiled viewer and meet source obligations before publishing.
 
 ---
 

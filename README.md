@@ -1,5 +1,7 @@
 # goshview
 
+[Windows and Linux releases](https://github.com/goshitsarch-eng/goshview/releases) · [Build status](https://github.com/goshitsarch-eng/goshview/actions/workflows/desktop.yml)
+
 A remote desktop written in Rust, with a native window built with GoshUI-GPUI
 1.0.0 on [GPUI](https://gpui.rs): IBM's Carbon design, light and dark, on your
 own network.
@@ -12,8 +14,8 @@ goshview also adds an optional **password**: a host can ask viewers for one you
 choose, on top of your tailnet's access rules or the passcode of direct network
 mode. See [Password](#password).
 
-**This is early, unfinished software.** It has been built and tried on Linux
-(Fedora 45, aarch64) only.
+**This is early, unfinished software.** GitHub Actions builds Windows and Linux
+for x64 and ARM64. Graphical testing has focused on Linux ARM64.
 
 **You cannot build the window without access to GoshUI-GPUI**, a private
 repository with no public licence. See [Build](#build).

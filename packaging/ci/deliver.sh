@@ -9,8 +9,8 @@ out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj /CN=Goshview-Delivery \
-    -keyout private.pem -out recipient.pem 2>/dev/null
+private_key=$(openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj /CN=Goshview-Delivery \
+    -keyout /dev/stdout -out recipient.pem 2>/dev/null)
 cert=$(openssl base64 -A -in recipient.pem)
 # Use the run returned by the dispatch, never another maintainer's latest run.
 run=$(gh api "repos/$repo/actions/workflows/desktop.yml/dispatches" \
@@ -24,7 +24,7 @@ for attempt in {1..260}; do
 done
 [[ $state == completed ]]
 for retry in 1 2 3; do
-    if gh run download "$run" -R "$repo" -D "download-$retry"; then
+    if gh run download "$run" -R "$repo" -D "download-$retry" -p "goshview-*"; then
         mv "download-$retry" downloads
         break
     fi
@@ -33,7 +33,7 @@ done
 for runner in windows-2025 windows-11-arm ubuntu-24.04 ubuntu-24.04-arm; do
     file="downloads/goshview-$runner/packages.cms"
     [[ -f $file ]] || continue
-    openssl cms -decrypt -binary -inform DER -in "$file" -inkey private.pem -out packages.tar
+    openssl cms -decrypt -binary -inform DER -in "$file" -inkey /dev/stdin -out packages.tar < <(printf '%s\n' "$private_key")
     mkdir "$runner"
     python3 - "$runner" <<'PY'
 import re, sys, tarfile
@@ -47,6 +47,7 @@ PY
     mv "$runner" "$out/"
     echo "Delivered $runner"
 done
+unset private_key
 for runner in windows-2025 windows-11-arm ubuntu-24.04 ubuntu-24.04-arm; do
     test -s "$out/$runner/SHA256SUMS" || { echo "Missing $runner" >&2; exit 1; }
 done
