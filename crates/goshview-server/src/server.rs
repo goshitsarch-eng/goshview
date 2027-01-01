@@ -760,10 +760,18 @@ impl Drop for Server {
 pub struct ServerHandle(Weak<App>);
 
 impl ServerHandle {
+    // A request thread can still own the app after its listener closes.
+    // The handle stops working at shutdown, independent of the last Arc.
+    fn running(&self) -> Option<Arc<App>> {
+        self.0
+            .upgrade()
+            .filter(|app| !app.stopping.load(Ordering::SeqCst))
+    }
+
     /// Closes every session and refuses the offers being negotiated, for
     /// instance with [`CloseReason::Locked`] when the screen locks.
     pub fn close_sessions(&self, reason: CloseReason) {
-        if let Some(app) = self.0.upgrade() {
+        if let Some(app) = self.running() {
             app.sessions.close_all(reason);
             app.report_activity();
         }
@@ -773,36 +781,34 @@ impl ServerHandle {
     /// network makes a session lower its bitrate, by 5% or more. The limit
     /// eases by itself and is lifted when no session is connected.
     pub fn note_congestion(&self) {
-        if let Some(app) = self.0.upgrade() {
+        if let Some(app) = self.running() {
             app.pacer.congest();
         }
     }
 
     pub fn session_count(&self) -> usize {
-        self.0.upgrade().map_or(0, |app| app.sessions.all().len())
+        self.running().map_or(0, |app| app.sessions.all().len())
     }
 
     /// Where viewers reach the host.
     pub fn url(&self) -> Option<String> {
-        self.0.upgrade().map(|app| app.url())
+        self.running().map(|app| app.url())
     }
 
     /// Why Tailscale access does not work, or empty.
     pub fn network_error(&self) -> String {
-        self.0
-            .upgrade()
+        self.running()
             .map_or_else(String::new, |app| lock(&app.network).status.error.clone())
     }
 
     /// The direct network listener, token included.
     pub fn direct(&self) -> Option<api::DirectStatus> {
-        self.0.upgrade().map(|app| app.direct_status())
+        self.running().map(|app| app.direct_status())
     }
 
     pub fn set_direct(&self, request: api::DirectRequest) -> Result<api::DirectStatus, Error> {
         let app = self
-            .0
-            .upgrade()
+            .running()
             .ok_or_else(|| Error::new(503, "Host shutting down"))?;
         let port = request
             .port

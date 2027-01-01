@@ -497,6 +497,9 @@ fn stopping_closes_sessions_and_stops_serving() {
     // The handle outlives the server and does nothing.
     handle.close_sessions(CloseReason::Locked);
     assert_eq!(handle.url(), None);
+    assert!(handle.direct().is_none());
+    assert_eq!(handle.session_count(), 0);
+    assert!(handle.network_error().is_empty());
     let refused: Error = handle
         .set_direct(api::DirectRequest::default())
         .unwrap_err();
