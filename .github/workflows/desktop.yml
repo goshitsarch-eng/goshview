@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.ref }}-${{ inputs.runner || 'all' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.runner || 'all' }}
   cancel-in-progress: true
 
 jobs:

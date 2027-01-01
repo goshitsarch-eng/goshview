@@ -27,6 +27,8 @@ done
 install -Dm644 packaging/linux/goshview.desktop "$root/usr/share/applications/$id.desktop"
 install -Dm644 packaging/icon/goshview.svg "$root/usr/share/icons/hicolor/scalable/apps/goshview.svg"
 tar -C "$root/usr/lib" -czf "$out/$prefix-$cpu.tar.gz" goshview
+# Flatpak validates exported icons even on runners without the SVG loader.
+install -Dm644 packaging/icon/png/256.png "$work/flat/files/share/icons/hicolor/256x256/apps/$id.png"
 cd "$work"
 mkdir -p debian root/DEBIAN
 touch debian/control
@@ -69,8 +71,7 @@ rpm -K "$rpmfile"
 test "$(rpm -qp --qf '%{ARCH}' "$rpmfile")" = "$cpu"
 mkdir -p flat/files/bin
 cp -a root/usr/lib/goshview/. flat/files/bin/
-cp -a root/usr/share flat/files/
-mv flat/files/share/icons/hicolor/scalable/apps/{goshview,$id}.svg
+cp -a root/usr/share/applications flat/files/share/
 sed -i "s/^Icon=goshview$/Icon=$id/" "flat/files/share/applications/$id.desktop"
 cat >flat/metadata <<META
 [Application]
