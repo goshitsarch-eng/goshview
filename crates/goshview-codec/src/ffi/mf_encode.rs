@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
     IMFMediaEventGenerator, IMFShutdown, IMFTransform, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS,
     MEError, METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
@@ -367,6 +367,10 @@ impl MfEncoder {
             set_codec_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
             set_codec_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
             set_codec_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, fps.saturating_mul(4));
+            if codec == Codec::H264 {
+                let cabac = matches!(h264_profile_idc, 0 | 77 | 100);
+                set_codec_bool(&codec_api, &CODECAPI_AVEncH264CABACEnable, cabac);
+            }
 
             let mut sdr_transfer = if amd {
                 MFVideoTransFunc_709.0 as u32
@@ -455,6 +459,10 @@ impl MfEncoder {
                 );
             }
             set_codec_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
+            if codec == Codec::H264 {
+                let cabac = matches!(h264_profile_idc, 0 | 77 | 100);
+                set_codec_bool(&codec_api, &CODECAPI_AVEncH264CABACEnable, cabac);
+            }
             set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMeanBitRate, bitrate_bps);
             if !intel_vbr {
                 set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMaxBitRate, bitrate_bps);
@@ -854,6 +862,19 @@ mod tests {
             if requested == 66 {
                 assert_ne!(iop & 0x40, 0);
             }
+            let pps = e
+                .output()
+                .windows(5)
+                .position(|w| w[..4] == [0, 0, 0, 1] && (w[4] & 0x1f) == 8)
+                .unwrap();
+            let pps_byte = e.output()[pps + 5];
+            // For pps_id=0 (1) and sps_id=0 (1), entropy_coding_mode_flag is bit 5 (0x20).
+            let cabac = (pps_byte & 0x20) != 0;
+            assert_eq!(
+                cabac,
+                requested != 66,
+                "requested={requested}, pps_byte=0x{pps_byte:02x}"
+            );
         }
     }
 }
