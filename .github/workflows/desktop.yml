@@ -79,6 +79,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libssl-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libopenh264-dev libx264-dev libva-dev flatpak ostree rpm podman uidmap slirp4netns
+      - name: Prepare Cpak runtime
+        if: runner.os == 'Linux'
+        env:
+          CPAK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash packaging/cpak/ci.sh setup
       - name: Check native toolchain
         run: |
           rustup toolchain install
@@ -123,9 +128,7 @@ jobs:
         run: bash packaging/ci/linux.sh
       - name: Build and test the private Cpak bundle
         if: runner.os == 'Linux'
-        env:
-          CPAK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: bash packaging/cpak/ci.sh
+        run: bash packaging/cpak/ci.sh build
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh

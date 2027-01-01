@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 arch=$(dpkg --print-architecture)
+if [[ ${1:-} == build ]]; then
+    bash packaging/cpak/build.sh "$arch"
+    unpack=$(mktemp -d)
+    trap 'rm -rf "$unpack"' EXIT
+    tar xf dist/goshview-*-"$arch"-cpak.tar -C "$unpack"
+    python3 "$unpack"/goshview-*-"$arch"-cpak/local.py test
+    exit
+fi
+[[ $# == 0 ]] || [[ ${1:-} == setup && ${GITHUB_ACTIONS:-} == true && ${CPAK_RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 2
 case "$arch" in
     arm64)
         storage=c2da0e5e9857b4f61b6342bb56bcab009b41b13f3221860eb8b8f2a056a05911
@@ -10,20 +19,24 @@ case "$arch" in
         sha=5b3ed2510ffa86a4234d930dacb2a483bdafb0c931a46ca2f0e5c29237d311c0 ;;
     *) exit 2 ;;
 esac
-tools=$(mktemp -d)
-trap 'rm -rf "$tools"' EXIT
+tools=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cpak.XXXXXXXX")
+if [[ $# == 0 ]]; then trap 'rm -rf "$tools"' EXIT; fi
 curl -fsSL --retry 3 "https://github.com/Containerpak/cpak/releases/download/v2.14.29/cpak-linux-$arch" -o "$tools/cpak"
 echo "$sha  $tools/cpak" | sha256sum -c -
 curl -fsSL --retry 3 "https://github.com/Containerpak/cpak/releases/download/v2.14.29/cpak-storaged-linux-$arch" -o "$tools/cpak-storaged"
 echo "$storage  $tools/cpak-storaged" | sha256sum -c -
 chmod 755 "$tools/cpak" "$tools/cpak-storaged"
 export PATH="$tools:$PATH"
+if [[ $# == 0 ]]; then
+    bash "$0" build
+    exit
+fi
 # Install Cpak's executable-specific profile only on disposable hosted VMs.
 # Keep Ubuntu's user namespace restriction in place for all other programs.
-if [[ ${GITHUB_ACTIONS:-} == true && ${CPAK_RUNNER_ENVIRONMENT:-} == github-hosted ]] &&
-    grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+if grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+    # Cpak requires a root-owned, non-group-writable binary directory.
+    test ! -L /usr/local/bin
+    sudo install -d -o root -g root -m 0755 /usr/local/bin
     cpak system setup
 fi
-bash packaging/cpak/build.sh "$arch"
-tar xf dist/goshview-*-"$arch"-cpak.tar -C "$tools"
-python3 "$tools"/goshview-*-"$arch"-cpak/local.py test
+echo "$tools" >> "$GITHUB_PATH"
