@@ -34,9 +34,12 @@ fi
 # Install Cpak's executable-specific profile only on disposable hosted VMs.
 # Keep Ubuntu's user namespace restriction in place for all other programs.
 if grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
-    # Cpak requires a root-owned, non-group-writable binary directory.
-    test ! -L /usr/local/bin
-    sudo install -d -o root -g root -m 0755 /usr/local/bin
+    # Hosted Ubuntu allows group writes under /usr/local. Cpak requires
+    # trusted binary, D-Bus activation and session directories.
+    for dir in /usr/local/{bin,share,share/dbus-1,share/dbus-1/system-services,share/wayland-sessions}; do
+        test ! -L "$dir"
+        sudo install -d -o root -g root -m 0755 "$dir"
+    done
     cpak system setup
 fi
 echo "$tools" >> "$GITHUB_PATH"
