@@ -4,8 +4,8 @@ A remote desktop written in Rust, with a native window built with GoshUI-GPUI
 1.0.0 on [GPUI](https://gpui.rs): IBM's Carbon design, light and dark, on your
 own network.
 
-goshview is a fork of [TailRemote](https://github.com/LewisOrton/tailremote) by
-Lewis Orton, rewritten in Rust. It speaks TailRemote's protocol, so its viewer
+goshview is an independent Rust project derived from
+[TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton. It speaks TailRemote's protocol, so its viewer
 also controls computers that run the original TailRemote host.
 
 goshview also adds an optional **password**: a host can ask viewers for one you
@@ -281,6 +281,12 @@ fonts, icons and controls that come with GoshUI.
   `~/.config/goshview/viewer.json`, readable only by you.
 
 ## Build
+
+The [public repository](https://github.com/goshitsarch-eng/goshview) uses
+`main` for development. [GitHub Actions](https://github.com/goshitsarch-eng/goshview/actions/workflows/desktop.yml)
+runs Linux and Windows builds for x64 and ARM64. See the
+[build notes](docs/DEVELOPMENT.md#desktop-builds) for private dependency access
+and package checks.
 
 You need:
 

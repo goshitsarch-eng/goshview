@@ -45,9 +45,30 @@ What the test platform cannot show, look at:
 
 ## Dependencies
 
-`deny.toml` lists the licences and sources allowed. CI
-(`.github/workflows/rust.yml`) needs a repository secret `GOSHUI_TOKEN`, a token
-that can read GoshUI-GPUI's contents.
+`deny.toml` lists the licences and sources allowed.
+
+## Desktop builds
+
+Use **Actions → Goshview desktop → Run workflow** on `main`. Changes to the
+Rust workspace, packaging, toolchain and workflow also start a build. Four
+standard GitHub-hosted runners build Linux and Windows for x64 and ARM64.
+An updated commit cancels the previous run. A failed job leaves the other
+architectures running. No pull request can start the private dependency step.
+
+The `desktop-main` environment allows only the `main` branch. Configure one
+read-only credential for `goshitsarch-eng/GoshUI-GPUI` there, either
+`GOSHUI_TOKEN` with Contents read access to that repository alone or
+`GOSHUI_READ_KEY` with its dedicated read-only deploy key. The workflow
+checks the tag against the commit in Cargo.lock before starting the matrix.
+Only the fetch steps receive the credential. Builds and tests run offline.
+
+Linux packages include a portable archive, DEB, RPM and Flatpak. Windows
+builds a portable ZIP and a per-user Inno Setup installer. The Windows ARM64
+job runs software HEVC fixtures separately because the external OpenH264 test
+DLL is x64 only. Release profiles use thin LTO and eight code generation
+units to reduce peak memory. The jobs record checksums. Public artifact
+uploads and automatic releases are disabled. Keep GoshUI source and
+binaries private.
 
 ---
 

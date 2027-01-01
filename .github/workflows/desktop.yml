@@ -1,0 +1,110 @@
+name: Goshview desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'packaging/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    if: github.repository == 'goshitsarch-eng/goshview' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: desktop-main
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - name: Check private dependency access
+        env:
+          GOSHUI_TOKEN: ${{ secrets.GOSHUI_TOKEN }}
+          GOSHUI_READ_KEY: ${{ secrets.GOSHUI_READ_KEY }}
+        run: bash packaging/ci/fetch.sh check
+
+  native:
+    needs: preflight
+    environment: desktop-main
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+          - { runner: windows-2025, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libssl-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libopenh264-dev libx264-dev libva-dev flatpak ostree rpm
+      - name: Check native toolchain
+        run: |
+          rustup toolchain install
+          case "$ARCH" in
+            arm64) rustc -vV | grep '^host: aarch64-' ;;
+            x64) rustc -vV | grep '^host: x86_64-' ;;
+          esac
+      - name: Fetch locked dependencies
+        env:
+          GOSHUI_TOKEN: ${{ secrets.GOSHUI_TOKEN }}
+          GOSHUI_READ_KEY: ${{ secrets.GOSHUI_READ_KEY }}
+        run: bash packaging/ci/fetch.sh fetch
+      - name: Prepare Windows x64 test codec
+        if: runner.os == 'Windows' && matrix.arch == 'x64'
+        run: python packaging/ci/test-codec.py
+      - name: Test
+        run: |
+          if [[ "$RUNNER_OS-$ARCH" == Windows-arm64 ]]; then
+            # The external ABI fixture DLL is x64 only.
+            cargo test --locked --offline --workspace --exclude goshview-codec
+            cargo test --locked --offline -p goshview-codec --test fixture software_hevc
+          else
+            cargo test --locked --offline --workspace
+          fi
+          cargo clean --profile test
+      - name: Build viewer and host
+        run: |
+          cargo build --locked --offline --release --bin goshview --bin goshview-host
+          target/release/goshview --version
+          target/release/goshview-host --version
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: bash packaging/ci/linux.sh
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/ci/windows.ps1
+      - name: Inventory private build
+        run: |
+          cd dist
+          sha256sum goshview-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
