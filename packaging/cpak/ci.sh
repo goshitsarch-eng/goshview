@@ -36,9 +36,14 @@ fi
 if grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
     # Hosted Ubuntu allows group writes under /usr/local. Cpak requires
     # trusted binary, D-Bus activation and session directories.
-    for dir in /usr/local/{bin,share,share/dbus-1,share/dbus-1/system-services,share/wayland-sessions}; do
+    for dir in /usr/local/{bin,share/dbus-1/system-services,share/wayland-sessions} \
+        /etc/dbus-1/system.d /usr/share/polkit-1/actions; do
         test ! -L "$dir"
-        sudo install -d -o root -g root -m 0755 "$dir"
+        sudo mkdir -p "$dir"
+        stat -c '%n %u %a' "$dir"
+        sudo chown root "$dir"
+        sudo chmod go-w "$dir"
+        stat -c '%n %u %a' "$dir"
     done
     cpak system setup
 fi
