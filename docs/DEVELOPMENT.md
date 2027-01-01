@@ -52,7 +52,8 @@ What the test platform cannot show, look at:
 Use **Actions → Goshview desktop → Run workflow** on `main`. Changes to the
 Rust workspace, packaging, toolchain and workflow also start a build. Four
 standard GitHub-hosted runners build Linux and Windows for x64 and ARM64.
-An updated commit cancels the previous run. A failed job leaves the other
+Choose one runner for a targeted retry, or all four for the full build.
+An updated commit cancels the previous run with the same scope. A failed job leaves the other
 architectures running. No pull request can start the private dependency step.
 
 The `desktop-main` environment allows only the `main` branch. Configure one
@@ -70,7 +71,18 @@ pinned SHA-256 checksums, builds a local OCI image with Ubuntu libraries and tes
 extracted archive. See [Cpak usage](../packaging/cpak/README.md). Windows
 builds a portable ZIP and a per-user Inno Setup installer. The Windows ARM64
 job runs software HEVC fixtures separately because the external OpenH264 test
-DLL is x64 only. Release profiles use thin LTO and eight code generation
+DLL is x64 only.
+
+Windows ARM64 also needs a COFF-compatible path in nanocodec-dsp 0.18.0.
+After fetching the locked dependencies, run
+`python packaging/ci/windows-arm64.py` and pass
+`--config target/ci/windows-arm64/cargo.toml` immediately after `cargo`
+for tests and release builds. This verifies the crate archive, extracts a
+temporary copy and selects the crate’s Rust NEON AV1 transform table on
+Windows. Its bundled assembly supports only ELF and Mach-O. Recheck this
+workaround on the next dependency update.
+
+Release profiles use thin LTO and eight code generation
 units to reduce peak memory. The jobs record checksums. Public artifact
 uploads and automatic releases are disabled. Keep GoshUI source and
 binaries private.

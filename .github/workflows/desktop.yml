@@ -1,6 +1,12 @@
 name: Goshview desktop
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Standard runner to build
+        type: choice
+        default: all
+        options: [all, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
   push:
     branches: [main]
     paths:
@@ -13,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}-${{ inputs.runner || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -22,7 +28,19 @@ jobs:
     runs-on: ubuntu-24.04
     environment: desktop-main
     timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.select.outputs.runners }}
     steps:
+      - id: select
+        name: Select standard hosted runners
+        env:
+          REQUESTED: ${{ inputs.runner || 'all' }}
+        run: |
+          runners='["ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm"]'
+          if [[ "$REQUESTED" != all ]]; then
+            runners=$(jq -ce --arg runner "$REQUESTED" 'map(select(. == $runner)) | select(length == 1)' <<< "$runners")
+          fi
+          echo "runners=$runners" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -39,18 +57,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runner: ubuntu-24.04, arch: x64 }
-          - { runner: ubuntu-24.04-arm, arch: arm64 }
-          - { runner: windows-2025, arch: x64 }
-          - { runner: windows-11-arm, arch: arm64 }
+        runner: ${{ fromJSON(needs.preflight.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     defaults:
       run:
         shell: bash
     env:
-      ARCH: ${{ matrix.arch }}
+      ARCH: ${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'x64' }}
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_PROFILE_RELEASE_LTO: thin
@@ -78,21 +92,30 @@ jobs:
           GOSHUI_READ_KEY: ${{ secrets.GOSHUI_READ_KEY }}
         run: bash packaging/ci/fetch.sh fetch
       - name: Prepare Windows x64 test codec
-        if: runner.os == 'Windows' && matrix.arch == 'x64'
+        if: runner.os == 'Windows' && env.ARCH == 'x64'
         run: python packaging/ci/test-codec.py
+      - name: Select COFF-compatible NEON transforms
+        if: runner.os == 'Windows' && env.ARCH == 'arm64'
+        run: python packaging/ci/windows-arm64.py
       - name: Test
         run: |
+          # Keep the workspace's explicit password-hashing optimizations.
+          tests=(--config 'profile.test.package."*".opt-level=0')
           if [[ "$RUNNER_OS-$ARCH" == Windows-arm64 ]]; then
             # The external ABI fixture DLL is x64 only.
-            cargo test --locked --offline --workspace --exclude goshview-codec
-            cargo test --locked --offline -p goshview-codec --test fixture software_hevc
+            cargo "${tests[@]}" --config target/ci/windows-arm64/cargo.toml test --locked --offline --workspace --exclude goshview-codec
+            cargo "${tests[@]}" --config target/ci/windows-arm64/cargo.toml test --locked --offline -p goshview-codec --test fixture software_hevc
           else
-            cargo test --locked --offline --workspace
+            cargo "${tests[@]}" test --locked --offline --workspace
           fi
           cargo clean --profile test
       - name: Build viewer and host
         run: |
-          cargo build --locked --offline --release --bin goshview --bin goshview-host
+          config=()
+          if [[ "$RUNNER_OS-$ARCH" == Windows-arm64 ]]; then
+            config=(--config target/ci/windows-arm64/cargo.toml)
+          fi
+          cargo "${config[@]}" build --locked --offline --release --bin goshview --bin goshview-host
           target/release/goshview --version
           target/release/goshview-host --version
       - name: Package Linux
