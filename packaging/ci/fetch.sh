@@ -7,14 +7,13 @@ export CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0
 if [[ -n ${GOSHUI_READ_KEY:-} ]]; then
     umask 077
     key=$(mktemp)
-    trap 'rm -f "$key"' EXIT
+    trap 'rm -f "$key" "$key.hosts"' EXIT
     printf '%s\n' "$GOSHUI_READ_KEY" >"$key"
     unset GOSHUI_READ_KEY
-    mkdir -p "$HOME/.ssh"
-    curl -fsS https://api.github.com/meta | python -c 'import json,sys
-for key in json.load(sys.stdin)["ssh_keys"]:
-    print("github.com", key)' >> "$HOME/.ssh/known_hosts"
-    export GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+    # Public host key from https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+    # Avoid unauthenticated /meta requests from shared runner IPs.
+    echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >"$key.hosts"
+    export GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$key.hosts' -o GlobalKnownHostsFile=none"
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.git@github.com:goshitsarch-eng/GoshUI-GPUI.insteadOf GIT_CONFIG_VALUE_0="$url"
 elif [[ -n ${GOSHUI_TOKEN:-} ]]; then
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http."$url".extraheader
