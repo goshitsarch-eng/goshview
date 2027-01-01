@@ -11,6 +11,21 @@ use libloading::Library;
 
 use crate::convert::I420;
 
+#[cfg(target_os = "windows")]
+const SONAMES: [&str; 4] = [
+    "libx264.dll",
+    "libx264-165.dll",
+    "libx264-164.dll",
+    "x264.dll",
+];
+#[cfg(target_os = "macos")]
+const SONAMES: [&str; 4] = [
+    "libx264.dylib",
+    "/opt/homebrew/lib/libx264.dylib",
+    "/usr/local/lib/libx264.dylib",
+    "libx264.164.dylib",
+];
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const SONAMES: [&str; 4] = [
     "libx264.so",
     "libx264.so.165",

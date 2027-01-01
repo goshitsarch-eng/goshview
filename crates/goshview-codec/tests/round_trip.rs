@@ -25,7 +25,9 @@ fn config(h264_profile_idc: u8) -> EncoderConfig {
 
 /// `count` access units of one colour, the first a keyframe.
 fn encode(bgr: [u8; 3], profile: u8, count: usize) -> Vec<Vec<u8>> {
-    let mut encoder = Encoder::with_backends(config(profile), &[Backend::OpenH264]).unwrap();
+    let mut encoder = Encoder::with_backends(config(profile), &[Backend::OpenH264])
+        .or_else(|_| Encoder::new(config(profile)))
+        .unwrap();
     let pixels: Vec<u8> = [bgr[0], bgr[1], bgr[2], 0].repeat((WIDTH * HEIGHT) as usize);
     let frame = Frame {
         width: WIDTH,

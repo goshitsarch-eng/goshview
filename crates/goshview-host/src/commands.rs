@@ -8,14 +8,13 @@ use std::time::{Duration, Instant};
 
 use goshview_proto::api;
 use goshview_server::local::{Local, Trouble};
-use goshview_server::service::Service;
+use goshview_server::service::{LOGS, Service};
 use goshview_server::settings::{default_dir, valid_direct_port};
 use goshview_server::tailscale::{Cli, Tailscale};
 use goshview_server::{Settings, direct_urls, token};
 
 /// How long a started service has to answer.
 const STARTING: Duration = Duration::from_secs(10);
-const LOGS: &str = "journalctl --user -u goshview-host -n 50";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectAction {
@@ -296,12 +295,22 @@ pub fn wake(query: String, broadcast: Option<String>) -> io::Result<()> {
 
 /// The settings window is the viewer's.
 pub fn settings_window() -> io::Result<()> {
-    let name = "goshview";
+    let name = if cfg!(windows) {
+        "goshview.exe"
+    } else {
+        "goshview"
+    };
     let beside = std::env::current_exe()
         .ok()
         .and_then(|own| Some(own.parent()?.join(name)))
         .filter(|beside| beside.is_file());
-    let status = std::process::Command::new(beside.unwrap_or_else(|| name.into()))
+    let mut command = std::process::Command::new(beside.unwrap_or_else(|| name.into()));
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    let status = command
         .status()
         .map_err(|error| io::Error::new(error.kind(), format!("cannot open {name}: {error}")))?;
     match status.success() {

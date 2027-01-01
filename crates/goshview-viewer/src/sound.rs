@@ -8,6 +8,7 @@ use std::thread;
 /// Packets waiting to be decoded before more are dropped, a second of them.
 const QUEUE: usize = 50;
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Packet {
     opus: Vec<u8>,
     /// Packets before this one never arrived.

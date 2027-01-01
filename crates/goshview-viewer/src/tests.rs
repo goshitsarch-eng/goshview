@@ -1502,3 +1502,31 @@ fn a_narrow_status_bar_keeps_the_viewing_warning(cx: &mut TestAppContext) {
         assert!(!tree.contains(concat!("goshview ", env!("CARGO_PKG_VERSION"))));
     });
 }
+
+#[goshui::kit::test]
+fn troubleshooting_prompt_names_this_platform(cx: &mut TestAppContext) {
+    let folder = Folder::new("prompt-os");
+    let fake = Arc::new(Fake::default());
+    let mut snapshot = sharing(false);
+    let host = snapshot.host.as_mut().unwrap();
+    host.url.clear();
+    host.network_error = "Tailscale is stopped".into();
+    *fake.snapshot.lock().unwrap() = Some(snapshot);
+    let (_, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_keystrokes("secondary-2");
+    settle(cx);
+    click(cx, "Copy a prompt for an AI assistant");
+    let copied = cx
+        .update(|_, cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    let expected = if cfg!(target_os = "windows") {
+        "goshview on Windows"
+    } else if cfg!(target_os = "macos") {
+        "goshview on macOS"
+    } else {
+        "goshview on Linux"
+    };
+    assert!(copied.contains(expected), "prompt was: {copied}");
+    assert!(!crate::system::LOGS.is_empty());
+}

@@ -10,7 +10,10 @@ publish.workspace = true
 build = "../../packaging/windows/icon.rs"
 
 [dependencies]
+ctrlc = { version = "3.5", features = ["termination"] }
 goshview-audio = { path = "../goshview-audio" }
+goshview-capture = { path = "../goshview-capture" }
+goshview-codec = { path = "../goshview-codec" }
 goshview-input = { path = "../goshview-input" }
 goshview-media = { path = "../goshview-media" }
 goshview-opus = { workspace = true }
@@ -21,10 +24,7 @@ goshview-server = { path = "../goshview-server" }
 rpassword = "8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-goshview-capture = { path = "../goshview-capture" }
-goshview-codec = { path = "../goshview-codec" }
 goshview-portal = { path = "../goshview-portal" }
-ctrlc = { version = "3.5", features = ["termination"] }
 
 [build-dependencies]
 winresource = "0.1"

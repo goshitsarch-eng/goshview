@@ -2704,28 +2704,39 @@ dependencies = [
 
 [[package]]
 name = "goshview-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "block2 0.6.2",
  "goshview-media",
  "libloading 0.9.1",
+ "objc2 0.6.5",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
  "rustix",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "goshview-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "block2 0.6.2",
  "goshview-media",
+ "objc2 0.6.5",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
  "rustix",
  "serde_json",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "goshview-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "goshview-host",
  "goshview-media",
@@ -2740,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "goshview-media",
  "libloading 0.9.1",
@@ -2758,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ctrlc",
  "goshview-audio",
@@ -2779,32 +2790,35 @@ dependencies = [
 
 [[package]]
 name = "goshview-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "goshview-media",
  "goshview-proto",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "rustix",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "windows 0.62.2",
  "xkbcommon 0.9.0",
 ]
 
 [[package]]
 name = "goshview-media"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "goshview-opus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "opus-pure",
 ]
 
 [[package]]
 name = "goshview-portal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-core",
  "goshview-capture",
@@ -2821,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2829,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-rtc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "ctr",
@@ -2843,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -2856,12 +2870,13 @@ dependencies = [
  "socket2",
  "subtle",
  "ureq",
+ "windows 0.62.2",
  "zeroize",
 ]
 
 [[package]]
 name = "goshview-viewer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "getrandom 0.4.4",

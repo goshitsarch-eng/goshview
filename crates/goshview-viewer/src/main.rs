@@ -1,5 +1,6 @@
 //! `goshview`: see and control a computer shared by a goshview or TailRemote
 //! host.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
 use std::sync::Arc;

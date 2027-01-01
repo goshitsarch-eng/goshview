@@ -124,7 +124,11 @@ impl Software {
                 threads,
             })
             .map(Library::OpenH264),
-            Backend::Vaapi | Backend::SoftwareHevc => Err("not a software H.264 backend"),
+            Backend::Vaapi
+            | Backend::MediaFoundation
+            | Backend::VideoToolbox
+            | Backend::SoftwareHevc
+            | Backend::SoftwareAvc => Err("not a software H.264 backend"),
         }
         .map_err(EncodeError::Start)?;
         Ok(Self {

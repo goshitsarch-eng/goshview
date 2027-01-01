@@ -14,7 +14,7 @@ use goshview_server::{Settings, direct_urls};
 
 use crate::connect::{self, Connected, Dial, Failure};
 
-pub const LOGS: &str = "journalctl --user -u goshview-host";
+pub use goshview_server::service::LOGS;
 
 /// What was found out about this computer's host.
 #[derive(Debug, Clone)]

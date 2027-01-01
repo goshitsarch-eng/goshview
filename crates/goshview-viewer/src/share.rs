@@ -594,8 +594,15 @@ impl Share {
             "" => "Tailscale has no address for this computer yet.",
             error => error,
         };
+        let os = if cfg!(target_os = "windows") {
+            "Windows"
+        } else if cfg!(target_os = "macos") {
+            "macOS"
+        } else {
+            "Linux"
+        };
         let prompt = format!(
-            "Help me troubleshoot goshview on Linux (host: {}). Tailscale says: {problem}. \
+            "Help me troubleshoot goshview on {os} (host: {}). Tailscale says: {problem}. \
              Please help get Tailscale working (tailscale up, MagicDNS, HTTPS certificates, \
              tailscale serve).",
             status.name,

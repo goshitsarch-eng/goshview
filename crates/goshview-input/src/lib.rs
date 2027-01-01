@@ -21,10 +21,17 @@ mod error;
 mod keyboard;
 #[cfg(target_os = "linux")]
 pub mod keycodes;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 pub use dispatch::Dispatcher;
+
+#[cfg(not(target_os = "linux"))]
+pub const MAX_CLIPBOARD_BYTES: usize = 2 * 1024 * 1024;
 
 #[cfg(target_os = "linux")]
 pub use clipboard::{Clipboard, Contents, MAX_CLIPBOARD_BYTES};

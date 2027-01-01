@@ -29,7 +29,10 @@ fn copy(picture: decode::Picture<'_>) -> Picture {
 
 impl Decoder {
     pub fn new() -> Self {
-        Self(decode::Decoder::software().expect("libopenh264 is needed to decode"))
+        Self(
+            decode::Decoder::software_for(goshview_media::Codec::H264)
+                .expect("a software H.264 decoder is needed"),
+        )
     }
 
     /// Takes the next access unit and returns a picture if one is ready. For

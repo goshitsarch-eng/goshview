@@ -9,6 +9,7 @@
 //! The computer called `reading-room` asks for a password, and `media-shelf`
 //! starts a session in which no picture ever arrives. The others refuse: there
 //! is nobody at the other end.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::path::PathBuf;
 use std::sync::Arc;

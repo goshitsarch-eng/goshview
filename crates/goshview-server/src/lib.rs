@@ -27,7 +27,7 @@
 //! A password set with [`Settings::set_password`] is asked for on top of either,
 //! of everyone but programs on the host.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 #[cfg(test)]
 extern crate self as goshview_server;

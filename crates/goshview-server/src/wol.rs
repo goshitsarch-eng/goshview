@@ -91,6 +91,7 @@ impl Lan for SystemLan {
 
 /// Tunnels, bridges and containers, which wake nothing.
 fn is_virtual(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     [
         "lo",
         "tailscale",
@@ -115,9 +116,19 @@ fn is_virtual(name: &str) -> bool {
         "ip6tnl",
         "gre",
         "ppp",
+        "vethernet",
+        "loopback",
+        "wsl",
+        "vmware",
+        "virtualbox",
+        "hyper-v",
+        "isatap",
+        "teredo",
     ]
     .iter()
-    .any(|prefix| name.starts_with(prefix))
+    .any(|prefix| lower.starts_with(prefix))
+        || lower.contains("tailscale")
+        || lower.contains("vethernet")
 }
 
 /// Not loopback, link local, Tailscale's range or a benchmarking one.

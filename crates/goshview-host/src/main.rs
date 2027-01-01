@@ -1,5 +1,6 @@
 //! `goshview-host`: shares this computer's screen with goshview viewers, and
 //! manages the host that does.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod commands;
 
@@ -17,7 +18,7 @@ Shares this computer's screen with goshview viewers on your tailnet. Without a
 command it runs in this terminal.
 
 Commands:
-  start               Run in the background, as a systemd user service
+  start               Run in the background as a user service
   stop                Stop that service
   status              Show the address, displays and viewers
   direct on [--port N]
@@ -164,22 +165,36 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Command, String> {
     Ok(Command::Run(Box::new(options)))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn run(options: Options) -> Result<(), String> {
     use std::sync::{Arc, mpsc};
 
     use goshview_host::backend::{Desktop, HostBackend};
-    use goshview_host::linux::LinuxDesktop;
     use goshview_server::backend::VirtualDisplaySize;
     use goshview_server::{Backend, Server};
 
     let (stop, stopped) = mpsc::channel();
-    ctrlc::set_handler(move || {
-        let _ = stop.send(());
-    })
-    .map_err(|error| format!("cannot catch signals: {error}"))?;
+    let stop_ctrlc = stop.clone();
+    let _ = ctrlc::set_handler(move || {
+        let _ = stop_ctrlc.send(());
+    });
+    #[cfg(target_os = "windows")]
+    {
+        let stop_event = stop.clone();
+        if let Err(error) = goshview_server::service::install_stop_event(move || {
+            let _ = stop_event.send(());
+        }) {
+            eprintln!("goshview-host: stop event unavailable: {error}");
+        }
+    }
 
-    let desktop = LinuxDesktop::new();
+    #[cfg(target_os = "linux")]
+    let desktop = goshview_host::linux::LinuxDesktop::new();
+    #[cfg(target_os = "windows")]
+    let desktop = goshview_host::windows::WindowsDesktop::new();
+    #[cfg(target_os = "macos")]
+    let desktop = goshview_host::macos::MacDesktop::new();
+
     let mut created = None;
     if options.headless && desktop.displays().is_empty() {
         let size = VirtualDisplaySize {
@@ -231,7 +246,7 @@ fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn run(_options: Options) -> Result<(), String> {
     Err("sharing this system's screen is not implemented yet".into())
 }

@@ -538,7 +538,10 @@ fn software_hevc_is_available_even_without_vaapi() {
     assert_eq!(goshview_codec::sizes(Codec::H265), None);
     let cpu = Encoder::with_backends(config, &[Backend::SoftwareHevc]).unwrap();
     assert_eq!(cpu.backend_name(), "sw_hevc");
-    if !Backend::Vaapi.encodes(Codec::H265) {
+    if !Backend::Vaapi.encodes(Codec::H265)
+        && !Backend::MediaFoundation.encodes(Codec::H265)
+        && !Backend::VideoToolbox.encodes(Codec::H265)
+    {
         assert_eq!(Encoder::new(config).unwrap().backend_name(), "sw_hevc");
     }
 }

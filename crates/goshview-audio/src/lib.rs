@@ -9,8 +9,12 @@
 #![deny(unsafe_code)]
 
 mod buffer;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 pub mod pipewire;
+#[cfg(target_os = "windows")]
+pub mod wasapi;
 
 pub use buffer::JitterBuffer;
 

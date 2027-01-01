@@ -3,6 +3,8 @@
 
 #![allow(unsafe_code)]
 
+#[cfg(target_os = "windows")]
+pub(crate) mod mf_encode;
 pub(crate) mod openh264;
 pub(crate) mod openh264_decode;
 #[cfg(target_os = "macos")]
@@ -15,6 +17,8 @@ pub(crate) mod system;
 pub(crate) mod va;
 #[cfg(target_os = "linux")]
 pub(crate) mod va_encode;
+#[cfg(target_os = "macos")]
+pub(crate) mod vt_encode;
 pub(crate) mod x264;
 
 use libloading::Library;

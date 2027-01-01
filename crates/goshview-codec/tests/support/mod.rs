@@ -56,7 +56,10 @@ impl Iterator for Backends {
     fn next(&mut self) -> Option<Backend> {
         self.gpu = None;
         let backend = self.rest.next()?;
-        if backend == Backend::Vaapi {
+        if matches!(
+            backend,
+            Backend::Vaapi | Backend::MediaFoundation | Backend::VideoToolbox
+        ) {
             self.gpu = Some(gpu());
         }
         Some(backend)
@@ -78,10 +81,13 @@ pub fn available(backend: Backend, codec: Codec) -> bool {
     if !available {
         let require = match backend {
             Backend::Vaapi => "GOSHVIEW_REQUIRE_VAAPI_ENCODE",
-            Backend::SoftwareHevc => return false,
+            Backend::SoftwareHevc
+            | Backend::SoftwareAvc
+            | Backend::MediaFoundation
+            | Backend::VideoToolbox => return false,
             Backend::X264 => "GOSHVIEW_REQUIRE_X264",
             Backend::OpenH264 => "GOSHVIEW_REQUIRE_OPENH264",
-            _ => unreachable!(),
+            _ => return false,
         };
         assert!(
             std::env::var_os(require).is_none(),

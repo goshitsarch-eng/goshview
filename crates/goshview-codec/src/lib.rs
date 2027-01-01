@@ -70,6 +70,7 @@ mod h265;
 )]
 mod hardware_hevc;
 mod software;
+mod software_avc;
 mod software_hevc;
 #[cfg(target_os = "linux")]
 mod vaapi;
@@ -90,30 +91,61 @@ pub enum Backend {
     /// write the stream's headers themselves, and has been tried on one chip
     /// only, the Apple M5.
     Vaapi,
+    /// Media Foundation on Windows (hardware preferred, software H.264 MFT fallback).
+    MediaFoundation,
+    /// VideoToolbox on macOS.
+    VideoToolbox,
     SoftwareHevc,
     X264,
     OpenH264,
+    /// Bundled pure-Rust H.264 encoder, available on every platform.
+    SoftwareAvc,
 }
 
 impl Backend {
     /// Every backend there is on this system, most preferred first.
     #[cfg(target_os = "linux")]
-    pub const ALL: [Backend; 4] = [
+    pub const ALL: [Backend; 5] = [
         Backend::Vaapi,
         Backend::SoftwareHevc,
         Backend::X264,
         Backend::OpenH264,
+        Backend::SoftwareAvc,
     ];
-    #[cfg(not(target_os = "linux"))]
-    pub const ALL: [Backend; 3] = [Backend::SoftwareHevc, Backend::X264, Backend::OpenH264];
+    #[cfg(target_os = "windows")]
+    pub const ALL: [Backend; 5] = [
+        Backend::MediaFoundation,
+        Backend::SoftwareHevc,
+        Backend::X264,
+        Backend::OpenH264,
+        Backend::SoftwareAvc,
+    ];
+    #[cfg(target_os = "macos")]
+    pub const ALL: [Backend; 5] = [
+        Backend::VideoToolbox,
+        Backend::SoftwareHevc,
+        Backend::X264,
+        Backend::OpenH264,
+        Backend::SoftwareAvc,
+    ];
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    pub const ALL: [Backend; 4] = [
+        Backend::SoftwareHevc,
+        Backend::X264,
+        Backend::OpenH264,
+        Backend::SoftwareAvc,
+    ];
 
     /// The tag [`VideoEncoder::backend_name`] reports.
     pub fn name(self) -> &'static str {
         match self {
             Self::Vaapi => "vaapi",
+            Self::MediaFoundation => "mf",
+            Self::VideoToolbox => "videotoolbox",
             Self::SoftwareHevc => "sw_hevc",
             Self::X264 => "sw_x264",
             Self::OpenH264 => "sw_openh264",
+            Self::SoftwareAvc => "sw_avc",
         }
     }
 
@@ -130,9 +162,18 @@ impl Backend {
             Self::Vaapi => vaapi::encodes(codec).is_some(),
             #[cfg(not(target_os = "linux"))]
             Self::Vaapi => false,
+            #[cfg(target_os = "windows")]
+            Self::MediaFoundation => ffi::mf_encode::available(codec),
+            #[cfg(not(target_os = "windows"))]
+            Self::MediaFoundation => false,
+            #[cfg(target_os = "macos")]
+            Self::VideoToolbox => ffi::vt_encode::available(codec),
+            #[cfg(not(target_os = "macos"))]
+            Self::VideoToolbox => false,
             Self::SoftwareHevc => codec == Codec::H265,
             Self::X264 => codec == Codec::H264 && ffi::x264::available(),
             Self::OpenH264 => codec == Codec::H264 && ffi::openh264::available(),
+            Self::SoftwareAvc => codec == Codec::H264,
         }
     }
 
@@ -142,8 +183,17 @@ impl Backend {
             Self::Vaapi => Ok(Box::new(vaapi::Vaapi::new(config)?)),
             #[cfg(not(target_os = "linux"))]
             Self::Vaapi => Err(EncodeError::Unsupported("VA-API is Linux's")),
+            #[cfg(target_os = "windows")]
+            Self::MediaFoundation => Ok(Box::new(ffi::mf_encode::MfEncoder::new(config)?)),
+            #[cfg(not(target_os = "windows"))]
+            Self::MediaFoundation => Err(EncodeError::Unsupported("Media Foundation is Windows's")),
+            #[cfg(target_os = "macos")]
+            Self::VideoToolbox => Ok(Box::new(ffi::vt_encode::VtEncoder::new(config)?)),
+            #[cfg(not(target_os = "macos"))]
+            Self::VideoToolbox => Err(EncodeError::Unsupported("VideoToolbox is macOS's")),
             Self::SoftwareHevc => Ok(Box::new(software_hevc::Hevc::new(config)?)),
             Self::X264 | Self::OpenH264 => Ok(Box::new(software::Software::new(self, config)?)),
+            Self::SoftwareAvc => Ok(Box::new(software_avc::Avc::new(config)?)),
         }
     }
 }
@@ -184,7 +234,12 @@ pub struct Sizes {
 /// bounds them. `None` if software encodes `codec`, which takes over whatever
 /// the GPU refuses, or if nothing encodes it at all.
 pub fn sizes(codec: Codec) -> Option<Sizes> {
-    let software = [Backend::SoftwareHevc, Backend::X264, Backend::OpenH264];
+    let software = [
+        Backend::SoftwareHevc,
+        Backend::X264,
+        Backend::OpenH264,
+        Backend::SoftwareAvc,
+    ];
     if software.into_iter().any(|backend| backend.encodes(codec)) {
         return None;
     }
@@ -465,5 +520,83 @@ mod tests {
             Encoder::with_backends(CONFIG, &[]),
             Err(EncodeError::NoBackend(tried)) if tried.is_empty()
         ));
+    }
+
+    #[test]
+    fn bundled_software_avc_encodes_and_decodes() {
+        let cfg = EncoderConfig {
+            codec: Codec::H264,
+            width: 128,
+            height: 64,
+            fps: 30,
+            bitrate_bps: 1_000_000,
+            h264_profile_idc: 100,
+            h264_profile_iop: 0,
+            hdr: false,
+        };
+        let mut encoder = Encoder::with_backends(cfg, &[Backend::SoftwareAvc]).unwrap();
+        let mut decoder = decode::Decoder::software_for(Codec::H264).unwrap();
+        let pixels = vec![0x80u8; 128 * 64 * 4];
+        let f = Frame {
+            width: 128,
+            height: 64,
+            pixels: Pixels::Memory {
+                data: &pixels,
+                stride: 128 * 4,
+                format: PixelFormat::Xrgb8888,
+            },
+            captured: Instant::now(),
+            y_invert: false,
+            settle: false,
+            cursor_shape: None,
+        };
+        let packet = encoder.encode(&f, true).unwrap().unwrap();
+        assert!(packet.keyframe);
+        let decoded = decoder.decode(packet.data).unwrap();
+        assert!(decoded.is_some());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn media_foundation_h264_encodes_and_decodes() {
+        let cfg = EncoderConfig {
+            codec: Codec::H264,
+            width: 256,
+            height: 128,
+            fps: 30,
+            bitrate_bps: 2_000_000,
+            h264_profile_idc: 100,
+            h264_profile_iop: 0,
+            hdr: false,
+        };
+        let mut encoder = Encoder::with_backends(cfg, &[Backend::MediaFoundation]).unwrap();
+        let mut decoder = decode::Decoder::software_for(Codec::H264).unwrap();
+        let pixels = vec![0x60u8; 256 * 128 * 4];
+        let mut got_frame = false;
+        for i in 0..8 {
+            let f = Frame {
+                width: 256,
+                height: 128,
+                pixels: Pixels::Memory {
+                    data: &pixels,
+                    stride: 256 * 4,
+                    format: PixelFormat::Xrgb8888,
+                },
+                captured: Instant::now(),
+                y_invert: false,
+                settle: false,
+                cursor_shape: None,
+            };
+            if let Some(packet) = encoder.encode(&f, i == 0).unwrap()
+                && decoder.decode(packet.data).unwrap().is_some()
+            {
+                got_frame = true;
+                break;
+            }
+        }
+        assert!(
+            got_frame,
+            "Media Foundation did not produce a decodable H.264 frame"
+        );
     }
 }

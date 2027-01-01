@@ -238,7 +238,11 @@ impl Tailscale for Cli {
     }
 
     fn serve(&self, local_port: u16, https_port: u16) -> Result<(), String> {
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        )) {
             return Err("Tailscale access is not supported on this system yet".to_owned());
         }
         let binary = self.binary().ok_or("tailscale CLI not found")?;
@@ -271,7 +275,7 @@ impl Tailscale for Cli {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn installed() -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
@@ -304,11 +308,122 @@ fn installed() -> Option<PathBuf> {
     })
 }
 
-#[cfg(not(unix))]
+#[cfg(target_os = "macos")]
 fn installed() -> Option<PathBuf> {
-    // Only administrators can write there.
-    let path = PathBuf::from(std::env::var_os("ProgramFiles")?).join("Tailscale\\tailscale.exe");
-    path.is_file().then_some(path)
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    let my_uid = rustix::process::getuid().as_raw();
+    // Owned by root or the installing user (for Homebrew), and never writable by others.
+    let trusted_directories = |path: &Path, allow_user: bool| -> Option<()> {
+        let parent = std::fs::canonicalize(path.parent()?).ok()?;
+        parent.ancestors().try_for_each(|dir| {
+            let metadata = std::fs::symlink_metadata(dir).ok()?;
+            let owner_ok = metadata.uid() == 0 || (allow_user && metadata.uid() == my_uid);
+            // /Applications is root:admin 0775 on macOS; reject world-writable everywhere.
+            let mode_ok = metadata.mode() & 0o002 == 0
+                && (metadata.mode() & 0o020 == 0 || dir == Path::new("/Applications"));
+            (metadata.is_dir() && owner_ok && mode_ok).then_some(())
+        })
+    };
+    [
+        ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", true),
+        (
+            "/Applications/Tailscale.localized/Tailscale.app/Contents/MacOS/Tailscale",
+            true,
+        ),
+        ("/opt/homebrew/bin/tailscale", true),
+        ("/usr/local/bin/tailscale", true),
+        ("/usr/bin/tailscale", false),
+    ]
+    .into_iter()
+    .find_map(|(candidate, allow_user)| {
+        let candidate = Path::new(candidate);
+        let resolved = std::fs::canonicalize(candidate).ok()?;
+        let metadata = std::fs::symlink_metadata(&resolved).ok()?;
+        let owner_ok = metadata.uid() == 0 || (allow_user && metadata.uid() == my_uid);
+        let program = metadata.is_file()
+            && owner_ok
+            && metadata.mode() & 0o002 == 0
+            && metadata.mode() & 0o111 != 0;
+        trusted_directories(candidate, allow_user)?;
+        trusted_directories(&resolved, allow_user)?;
+        program.then_some(resolved)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn installed() -> Option<PathBuf> {
+    // Only administrators can write under Program Files.
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        let path = PathBuf::from(program_files).join("Tailscale\\tailscale.exe");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    windows_service_tailscale_cli()
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn windows_service_tailscale_cli() -> Option<PathBuf> {
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
+        QueryServiceConfigW, SC_MANAGER_CONNECT, SERVICE_QUERY_CONFIG,
+    };
+    use windows::core::w;
+
+    // SAFETY: Win32 SCM handles are opened and closed in this scope; buffer is sized by QueryServiceConfigW.
+    unsafe {
+        let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT).ok()?;
+        let svc = match OpenServiceW(scm, w!("Tailscale"), SERVICE_QUERY_CONFIG) {
+            Ok(svc) => svc,
+            Err(_) => {
+                let _ = CloseServiceHandle(scm);
+                return None;
+            }
+        };
+        let mut needed = 0u32;
+        let _ = QueryServiceConfigW(svc, None, 0, &mut needed);
+        let result = if needed > 0 {
+            let mut buf = vec![0u8; needed as usize];
+            let cfg = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+            if QueryServiceConfigW(svc, Some(cfg), needed, &mut needed).is_ok() {
+                let raw = (*cfg).lpBinaryPathName;
+                if !raw.is_null() {
+                    raw.to_string()
+                        .ok()
+                        .and_then(|cmd| cli_from_service_binary(&cmd))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+        result
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cli_from_service_binary(command_line: &str) -> Option<PathBuf> {
+    let trimmed = command_line.trim();
+    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next()?
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    let cli = std::path::Path::new(exe).parent()?.join("tailscale.exe");
+    cli.is_file().then_some(cli)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn installed() -> Option<PathBuf> {
+    None
 }
 
 struct Output {
@@ -321,12 +436,19 @@ struct Output {
 /// Runs a program with a deadline, keeping bounded amounts of what it prints.
 fn run(binary: &std::path::Path, args: &[&str], timeout: Duration) -> std::io::Result<Output> {
     let until = Instant::now() + timeout;
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        // Without this a console window flashes up when spawned from a GUI process.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
     // Readers send what they got: waiting on them must not outlast the
     // deadline, even if something else still holds the pipe.
     let collect = |pipe: Option<Box<dyn Read + Send>>, most: u64| {

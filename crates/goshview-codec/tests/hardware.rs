@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use goshview_codec::decode::{Decoder, Picture};
 use goshview_codec::{Backend, Encoder};
-use goshview_media::{Frame, PixelFormat, Pixels, VideoEncoder};
+use goshview_media::{Codec, Frame, PixelFormat, Pixels, VideoEncoder};
 
 /// The GPU decoder, or `None` after saying why. `GOSHVIEW_REQUIRE_VAAPI` turns
 /// its absence into a failure.
@@ -47,7 +47,9 @@ fn encode(width: u32, height: u32, profile: u8, count: u32, keyframe_every: u32)
     let mut config = support::config(width, height, 6_000_000);
     config.h264_profile_idc = profile;
     config.h264_profile_iop = if profile == 66 { 0xe0 } else { 0 };
-    let mut encoder = Encoder::with_backends(config, &[Backend::OpenH264]).unwrap();
+    let mut encoder = Encoder::with_backends(config, &[Backend::OpenH264])
+        .or_else(|_| Encoder::new(config))
+        .unwrap();
     let mut pixels = vec![0; (width * height * 4) as usize];
     (0..count)
         .filter_map(|n| {
@@ -82,7 +84,7 @@ fn planes(picture: Picture<'_>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 
 /// Decodes `units` both ways and returns how many pictures matched.
 fn compare(gpu: &mut Decoder, units: &[Vec<u8>], name: &str) -> usize {
-    let mut software = Decoder::software().unwrap();
+    let mut software = Decoder::software_for(Codec::H264).unwrap();
     let mut matched = 0;
     for (n, unit) in units.iter().enumerate() {
         let expected = software.decode(unit).unwrap().map(planes);

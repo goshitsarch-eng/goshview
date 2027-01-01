@@ -9,20 +9,23 @@
 //! `goshview-portal` crate, started from the same [`CaptureOptions`].
 //! [`protocols`] says which of the two a Wayland session needs.
 
-// Declared for every platform; only Linux has capture so far.
-#[cfg(not(target_os = "linux"))]
+// Declared for every platform; other platforms do not have capture yet.
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 use goshview_media as _;
 
 #[cfg(target_os = "linux")]
 mod compositor;
 #[cfg(target_os = "linux")]
 mod error;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 mod outputs;
-#[cfg(target_os = "linux")]
 pub mod pacing;
 #[cfg(target_os = "linux")]
 mod protocols;
+#[cfg(target_os = "windows")]
+pub mod windows;
 #[cfg(target_os = "linux")]
 pub mod wlr;
 
