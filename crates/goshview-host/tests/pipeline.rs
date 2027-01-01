@@ -143,10 +143,20 @@ fn a_replaced_screen_is_not_sent() {
     call.viewer.drain();
     let sent = call.host.video_status().frames_encoded;
     call.viewer.world.0.lock().unwrap().unplugged = true;
-    assert!(matches!(
-        call.notices.recv_timeout(WAIT),
-        Ok(SessionNotice::Failed(_))
-    ));
+    // Bitrate updates arrive independently of the capture thread. They must
+    // neither satisfy the display-loss check nor extend its deadline.
+    let end = Instant::now() + WAIT;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match call.notices.recv_timeout(left).expect("no display failure") {
+            SessionNotice::Congested => continue,
+            SessionNotice::Failed(reason) => {
+                assert_eq!(reason, "The shared display is no longer available");
+                break;
+            }
+            notice => panic!("unexpected notice after display loss: {notice:?}"),
+        }
+    }
     thread::sleep(Duration::from_millis(100));
     assert_eq!(call.host.video_status().frames_encoded, sent);
 }
