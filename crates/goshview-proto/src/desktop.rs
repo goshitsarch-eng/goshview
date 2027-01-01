@@ -88,23 +88,27 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("goshview-dirs-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("user-dirs.dirs");
+        let home = folder.join("home");
+        let desk = folder.join("desk");
         std::fs::write(
             &file,
-            "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n\
-             XDG_DESKTOP_DIR=\"/mnt/desk\"\nXDG_MUSIC_DIR=\"relative\"\nXDG_BAD=/unquoted\n",
+            format!(
+                "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n\
+                 XDG_DESKTOP_DIR=\"{0}\"\nXDG_MUSIC_DIR=\"relative\"\nXDG_BAD={0}\n",
+                desk.display()
+            ),
         )
         .unwrap();
-        let home = Path::new("/home/me");
-        let named = |key| named_folder(&file, home, key);
+        let named = |key| named_folder(&file, &home, key);
         assert_eq!(
             named("XDG_DOWNLOAD_DIR"),
             Some(home.join("Téléchargements"))
         );
-        assert_eq!(named("XDG_DESKTOP_DIR"), Some(PathBuf::from("/mnt/desk")));
+        assert_eq!(named("XDG_DESKTOP_DIR"), Some(desk));
         assert_eq!(named("XDG_MUSIC_DIR"), None);
         assert_eq!(named("XDG_BAD"), None);
         assert_eq!(
-            named_folder(&folder.join("none"), home, "XDG_DESKTOP_DIR"),
+            named_folder(&folder.join("none"), &home, "XDG_DESKTOP_DIR"),
             None
         );
         std::fs::remove_dir_all(&folder).unwrap();

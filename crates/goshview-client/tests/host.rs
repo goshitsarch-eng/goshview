@@ -324,20 +324,36 @@ fn files_go_to_the_host_and_come_back() {
         progress: &stopping,
         stop: &stop,
     };
+    // The client can buffer a megabyte before the server even reserves the
+    // name. Cancel while the upload is in progress, then observe its cleanup.
+    let midway = |progress: Progress| {
+        if progress.bytes > 1_000_000 {
+            let deadline = Instant::now() + WAIT;
+            while !arrived.join("stopped.bin").exists() {
+                assert!(Instant::now() < deadline, "upload never started");
+                thread::sleep(Duration::from_millis(10));
+            }
+            stopping(progress);
+        }
+    };
     std::fs::write(mine.join("stopped.bin"), &large).unwrap();
     let cut = transfer::send(
         &host,
         &[mine.join("stopped.bin")],
         Destination::Downloads,
-        stopped,
+        Watch {
+            progress: &midway,
+            ..stopped
+        },
     );
     assert!(matches!(cut, Err(TransferError::Stopped)));
     let deadline = Instant::now() + WAIT;
     let left = || {
-        std::fs::read_dir(&arrived)
-            .unwrap()
-            .flatten()
-            .any(|entry| entry.file_name().to_string_lossy().contains("stopped"))
+        std::fs::read_dir(&arrived).unwrap().flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.contains("stopped") || name.ends_with(".part")
+        })
     };
     while left() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));

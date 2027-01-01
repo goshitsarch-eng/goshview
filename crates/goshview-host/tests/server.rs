@@ -9,7 +9,7 @@ use common::{World, media};
 use goshview_host::backend::Desktop;
 use goshview_host::pipeline::Media;
 use goshview_proto::api;
-use goshview_proto::input::HostMessage;
+use goshview_proto::input::{HostMessage, INPUT_CHANNEL};
 use goshview_rtc::session::{ViewerConfig, ViewerEvent};
 use serde_json::json;
 
@@ -44,6 +44,10 @@ fn a_viewer_connects_through_the_signaling_server() {
     let host = Host::start("connect", world.clone(), FakeDesktop(world));
     let (id, viewer) = host.view("first", "FAKE-1");
     viewer.video(true);
+    // Video can arrive before the reliable input channel finishes opening.
+    viewer.wait("input channel", |event| {
+        matches!(event, ViewerEvent::DataChannelOpen(label) if label == INPUT_CHANNEL).then_some(())
+    });
     viewer.key("KeyA");
 
     let path = |action: &str| format!("/api/sessions/{id}{action}");
