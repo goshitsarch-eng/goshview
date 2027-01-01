@@ -6,6 +6,8 @@
 //! I and P slices. Anything else is [`Fault::Unsupported`], for the software
 //! decoder to take over.
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod continuity;
 pub mod dpb;
 
 /// Why a part of a stream could not be used.

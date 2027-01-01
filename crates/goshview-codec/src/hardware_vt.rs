@@ -20,6 +20,7 @@ pub(crate) struct Decoder {
     pub frame: Frame,
     /// Made at a keyframe, and again when the parameter sets change.
     session: Option<Session>,
+    continuity: h264::continuity::Continuity,
     sequence_sets: Vec<Vec<u8>>,
     picture_sets: Vec<Vec<u8>>,
     /// The access unit as VideoToolbox takes it.
@@ -34,18 +35,21 @@ impl Decoder {
     /// Forgets the stream so far, to start again at a keyframe.
     pub(crate) fn reset(&mut self) {
         self.session = None;
+        self.continuity = Default::default();
     }
 
     /// Takes the next access unit. `true` means `frame` holds its picture.
     pub(crate) fn decode(&mut self, access_unit: &[u8]) -> Result<bool, Error> {
         let (mut sequence_sets, mut picture_sets) = (Vec::new(), Vec::new());
         let mut keyframe = false;
+        let mut first = None;
         self.sample.clear();
         for unit in h264::nal_units(access_unit) {
             match unit[0] & 0x1f {
                 h264::NAL_SPS => sequence_sets.push(unit.to_vec()),
                 h264::NAL_PPS => picture_sets.push(unit.to_vec()),
                 kind @ (h264::NAL_SLICE | h264::NAL_IDR) => {
+                    first.get_or_insert(unit);
                     keyframe |= kind == h264::NAL_IDR;
                     let length = u32::try_from(unit.len()).map_err(|_| Error::Damaged)?;
                     self.sample.extend_from_slice(&length.to_be_bytes());
@@ -65,8 +69,16 @@ impl Decoder {
                 self.session = None;
             }
         }
-        if self.sample.is_empty() {
+        let Some(first) = first else {
             return Ok(false);
+        };
+        if self
+            .continuity
+            .check(first, &self.sequence_sets, &self.picture_sets)
+            .is_err()
+        {
+            self.reset();
+            return Err(Error::Damaged);
         }
 
         let session = match &mut self.session {
@@ -89,7 +101,7 @@ impl Decoder {
         };
         let decoded = session.decode(&self.sample, &mut self.frame);
         decoded.map_err(|_status| {
-            self.session = None;
+            self.reset();
             Error::Damaged
         })
     }
