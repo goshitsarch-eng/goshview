@@ -2,6 +2,10 @@ name: Goshview desktop
 on:
   workflow_dispatch:
     inputs:
+      delivery_certificate:
+        description: Optional base64 PEM public certificate for encrypted package delivery
+        type: string
+        required: false
       runner:
         description: Standard runner to build
         type: choice
@@ -139,3 +143,23 @@ jobs:
           sha256sum goshview-* > SHA256SUMS
           sha256sum --check SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Encrypt packages for the requesting maintainer
+        if: inputs.delivery_certificate != ''
+        env:
+          CERTIFICATE: ${{ inputs.delivery_certificate }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$CERTIFICATE" | base64 -d > recipient.pem
+          openssl x509 -in recipient.pem -checkend 0 -noout
+          (cd dist && tar -cf ../packages.tar SHA256SUMS goshview-*)
+          openssl cms -encrypt -binary -aes-256-gcm -in packages.tar -outform DER -out packages.cms recipient.pem
+      - name: Deliver encrypted packages
+        if: inputs.delivery_certificate != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: goshview-${{ matrix.runner }}
+          path: packages.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

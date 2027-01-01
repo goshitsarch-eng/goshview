@@ -83,9 +83,20 @@ Windows. Its bundled assembly supports only ELF and Mach-O. Recheck this
 workaround on the next dependency update.
 
 Release profiles use thin LTO and eight code generation
-units to reduce peak memory. The jobs record checksums. Public artifact
-uploads and automatic releases are disabled. Keep GoshUI source and
-binaries private.
+units to reduce peak memory. The jobs record checksums. Normal pushes discard packages when jobs finish.
+For a private build on Linux, use GitHub CLI with workflow dispatch access,
+OpenSSL 3+, Python 3.12+ and a new destination directory.
+
+```sh
+bash packaging/ci/deliver.sh "$HOME/Desktop/Goshview-$(date +%Y%m%d-%H%M%S)"
+```
+
+Leave this running until the downloads finish. The helper creates a temporary
+local private key and sends only its public certificate to the workflow.
+Each runner uploads one encrypted archive with one-day retention. The helper
+downloads, decrypts and verifies package checksums, then removes the temporary
+key on exit. An interrupted delivery requires a fresh build. Keep the output
+private. No release is created.
 
 ---
 
