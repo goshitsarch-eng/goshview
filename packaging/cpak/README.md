@@ -2,7 +2,9 @@
 
 This private development archive contains a Cpak v3 manifest and its pinned OCI
 image. Use the matching Linux architecture, Python 3.11 or later and Cpak
-2.14.29. Use a Wayland session with slirp4netns available. Extract the tar file and run these commands inside its folder.
+2.14.29 with its matching `cpak-storaged` helper. Use a Wayland session
+with slirp4netns available. Extract the tar file and run these commands
+inside its folder.
 
 ```sh
 python3 local.py verify
