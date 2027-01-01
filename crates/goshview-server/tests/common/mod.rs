@@ -641,7 +641,10 @@ impl Call {
     }
 
     pub fn try_send(&self) -> Option<Reply> {
-        let mut stream = self.connect().ok()?;
+        self.send_over(self.connect().ok()?)
+    }
+
+    pub fn send_over(&self, mut stream: TcpStream) -> Option<Reply> {
         // The server may answer and close before it has all of a refused body.
         let _ = stream.write_all(&self.bytes());
         read_reply(&mut stream)

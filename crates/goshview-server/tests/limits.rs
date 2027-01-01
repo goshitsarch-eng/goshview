@@ -3,7 +3,6 @@
 mod common;
 
 use std::io::Write;
-use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -203,40 +202,6 @@ fn idle_connections_are_closed() {
     write!(kept, "{}\r\n", call.head()).unwrap();
     assert_eq!(read_reply(&mut kept).unwrap().status, 200);
     assert!(closes(&mut kept, patience));
-}
-
-#[test]
-fn connections_are_limited_per_listener_and_per_direct_address() {
-    let mut setup = setup().direct();
-    setup.config.limits.max_connections = 3;
-    setup.config.limits.max_connections_per_address = 2;
-    let host = setup.start();
-
-    let held: Vec<_> = (0..3)
-        .map(|_| connect(None, host.port()).unwrap())
-        .collect();
-    // The fourth is turned away at once.
-    let mut fourth = connect(None, host.port()).unwrap();
-    assert!(closes(&mut fourth, Duration::from_secs(3)));
-    drop(held);
-    eventually("there is room again", || {
-        host.tailnet("GET", "/api/device")
-            .try_send()
-            .is_some_and(|reply| reply.status == 200)
-    });
-
-    // The direct listener has its own count, and one per address.
-    let held: Vec<_> = (0..2)
-        .map(|_| connect(None, host.direct_port()).unwrap())
-        .collect();
-    let mut third = connect(None, host.direct_port()).unwrap();
-    assert!(closes(&mut third, Duration::from_secs(3)));
-    let other = host
-        .direct("GET", "/api/device")
-        .from(Ipv4Addr::new(127, 0, 0, 2))
-        .send();
-    assert_eq!(other.status, 200);
-    drop(held);
 }
 
 #[test]

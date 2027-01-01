@@ -3,7 +3,20 @@
 
 mod common;
 
-use std::net::{Ipv4Addr, TcpListener};
+// macOS normally has only 127.0.0.1. The library test binary also runs
+// this suite on every OS using distinct peers on that single address.
+#[cfg(not(target_os = "macos"))]
+#[path = "common/multiple.rs"]
+mod multiple;
+
+#[cfg(not(target_os = "macos"))]
+impl Call {
+    fn send_from(self, source: std::net::Ipv4Addr) -> Reply {
+        self.from(source).send()
+    }
+}
+
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -101,11 +114,10 @@ fn a_typed_token_becomes_a_cookie() {
             .send();
         reply.assert(401, AUTH_REQUIRED);
     }
+    // Give malformed requests a fresh rate limit.
+    let host = setup().direct().start();
     for body in ["", "{}", "[]", r#"{"token":1}"#, r#"{"token":""}"#] {
-        host.stranger("POST", "/api/auth")
-            .from(Ipv4Addr::new(127, 0, 0, 9))
-            .body(body)
-            .send();
+        host.stranger("POST", "/api/auth").body(body).send();
     }
 }
 
@@ -118,35 +130,6 @@ fn a_stale_cookie_is_taken_back() {
         .send();
     reply.assert(401, AUTH_REQUIRED);
     assert_eq!(reply.header("Set-Cookie"), Some(CLEARED));
-}
-
-#[test]
-fn five_wrong_tokens_shut_an_address_out_for_a_minute() {
-    let host = setup().direct().start();
-    for _ in 0..5 {
-        sign_in(&host, "ZZZZZZ").assert(401, WRONG);
-    }
-    for reply in [
-        sign_in(&host, "ZZZZZZ"),
-        sign_in(&host, "AB01CD"),
-        host.direct("GET", "/api/status").send(),
-    ] {
-        reply.assert(429, LIMITED);
-        assert_eq!(reply.json()["authRequired"], true);
-        let wait: u64 = reply.header("Retry-After").unwrap().parse().unwrap();
-        assert!((1..=60).contains(&wait));
-    }
-    // Others are not affected, and neither is the tailnet.
-    let other = Ipv4Addr::new(127, 0, 0, 2);
-    assert_eq!(
-        host.stranger("POST", "/api/auth")
-            .from(other)
-            .json(json!({"token": "AB01CD"}))
-            .send()
-            .status,
-        200
-    );
-    assert_eq!(host.tailnet("GET", "/api/status").send().status, 200);
 }
 
 #[test]
@@ -183,26 +166,6 @@ fn guesses_at_once_are_not_five_each() {
         "{statuses:?}"
     );
     assert_eq!(statuses.iter().filter(|&&s| s == 429).count(), 11);
-}
-
-#[test]
-fn a_hundred_failures_from_anywhere_stop_strangers() {
-    let host = setup().direct().start();
-    let known = Ipv4Addr::new(127, 0, 1, 1);
-    let from = |address, token: &str| {
-        host.stranger("POST", "/api/auth")
-            .from(address)
-            .json(json!({"token": token}))
-            .send()
-            .status
-    };
-    assert_eq!(from(known, "AB01CD"), 200);
-    for i in 0..100 {
-        let address = Ipv4Addr::new(127, 0, 2, 1 + (i / 4));
-        assert_eq!(from(address, "ZZZZZZ"), 401, "{i}");
-    }
-    assert_eq!(from(Ipv4Addr::new(127, 0, 3, 1), "AB01CD"), 429);
-    assert_eq!(from(known, "AB01CD"), 200);
 }
 
 #[test]

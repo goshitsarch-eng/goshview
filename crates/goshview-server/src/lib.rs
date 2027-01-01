@@ -29,6 +29,11 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as goshview_server;
+#[cfg(test)]
+mod test_clients;
+
 mod access;
 pub mod backend;
 mod config;

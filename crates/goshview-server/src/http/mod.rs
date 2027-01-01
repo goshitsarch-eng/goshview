@@ -161,6 +161,8 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn Handle
             thread::sleep(Duration::from_millis(50));
             continue;
         };
+        #[cfg(test)]
+        let peer = crate::test_clients::accepted(peer, stream.local_addr().unwrap());
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         {
             let mut open = lock(&shared.open);
