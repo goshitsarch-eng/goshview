@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libssl-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libopenh264-dev libx264-dev libva-dev flatpak ostree rpm
+          sudo apt-get install -y clang cmake pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libssl-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev libasound2-dev libvulkan-dev libopenh264-dev libx264-dev libva-dev flatpak ostree rpm podman uidmap slirp4netns
       - name: Check native toolchain
         run: |
           rustup toolchain install
@@ -98,6 +98,9 @@ jobs:
       - name: Package Linux
         if: runner.os == 'Linux'
         run: bash packaging/ci/linux.sh
+      - name: Build and test the private Cpak bundle
+        if: runner.os == 'Linux'
+        run: bash packaging/cpak/ci.sh
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh

@@ -62,7 +62,12 @@ read-only credential for `goshitsarch-eng/GoshUI-GPUI` there, either
 checks the tag against the commit in Cargo.lock before starting the matrix.
 Only the fetch steps receive the credential. Builds and tests run offline.
 
-Linux packages include a portable archive, DEB, RPM and Flatpak. Windows
+Linux packages include a portable archive, DEB, RPM, Flatpak and Cpak.
+On Ubuntu 24.04, run `bash packaging/cpak/ci.sh` after compiling both release
+executables. It needs Podman, Python 3.11+, curl, binutils and current apt
+indexes for the native architecture. It verifies the Cpak CLI against a
+pinned SHA-256, builds a local OCI image with Ubuntu libraries and tests the
+extracted archive. See [Cpak usage](../packaging/cpak/README.md). Windows
 builds a portable ZIP and a per-user Inno Setup installer. The Windows ARM64
 job runs software HEVC fixtures separately because the external OpenH264 test
 DLL is x64 only. Release profiles use thin LTO and eight code generation
