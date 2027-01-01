@@ -467,6 +467,29 @@ fn a_token_is_not_carried_to_another_host(cx: &mut TestAppContext) {
 }
 
 #[goshui::kit::test]
+fn a_link_token_is_masked_and_stays_with_its_host(cx: &mut TestAppContext) {
+    let folder = Folder::new("link-token");
+    let fake = Arc::new(Fake::default());
+    fake.refusals.lock().unwrap().push_back(Failure::default());
+    let (view, cx) = open(cx, &fake, &folder, Some("http://192.0.2.1:7444/t/ABC123"));
+    assert_eq!(fake.dialed()[0].token.as_deref(), Some("ABC123"));
+    assert_eq!(
+        fields(cx, &view),
+        ("http://192.0.2.1:7444".into(), "ABC123".into())
+    );
+    assert!(view.read_with(cx, |view, cx| {
+        view.token.read(cx).context_menu_capabilities().is_masked()
+    }));
+    press(cx, "end");
+    type_in(cx, "z");
+    assert!(fields(cx, &view).0.ends_with("7444z"));
+    press(cx, "backspace");
+    assert_eq!(fields(cx, &view).1, "ABC123");
+    connect_to(cx, &view, "http://192.0.2.2:7444");
+    assert_eq!(fake.dialed()[1].token, None);
+}
+
+#[goshui::kit::test]
 fn an_address_on_the_command_line_takes_no_saved_token(cx: &mut TestAppContext) {
     let folder = Folder::new("start");
     remember(&folder, "http://192.0.2.1:7444", "THEIRS");

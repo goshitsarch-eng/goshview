@@ -176,7 +176,11 @@ impl Goshview {
         Carbon::apply(preferences.display, cx);
         let config = Config::load(config_path.as_deref());
         let address = input("host.tailnet.ts.net or 192.168.1.5", window, cx);
-        let token = input("Direct network only", window, cx);
+        let token = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Direct network only")
+                .masked(true)
+        });
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let login_field = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut prefilled = None;
@@ -420,11 +424,14 @@ impl Goshview {
     }
 
     /// Takes back a token filled in for one host once the address is another's.
-    fn withdraw_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn withdraw_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((host, token)) = &self.prefilled else {
             return;
         };
-        if self.address.read(cx).value() == host.as_str() {
+        // An incomplete edit cannot be dialed. Let undo restore the original
+        // address without losing its token.
+        let typed = self.address.read(cx).value();
+        if typed == host.as_str() || Address::parse(&typed).is_err() {
             return;
         }
         if self.token.read(cx).value() == token.as_str() {
@@ -448,6 +455,8 @@ impl Goshview {
         if self.dialing.is_some() || self.shown.is_some() {
             return;
         }
+        // Programmatic edits can reach Connect before an input change event.
+        self.withdraw_token(window, cx);
         let typed = self.address.read(cx).value();
         let mut address = match Address::parse(&typed) {
             Ok(address) => address,
@@ -457,12 +466,22 @@ impl Goshview {
                 return;
             }
         };
+        let origin = address.origin();
         let token = self.token.read(cx).value().trim().to_owned();
+        // A link can remain visible after a failed connection or disconnect.
+        // Keep its token in the masked field and bind it to this address.
+        if address.token.is_some() {
+            self.address
+                .update(cx, |state, cx| state.set_value(origin.clone(), window, cx));
+        }
         if !token.is_empty() {
             address.token = Some(token);
         }
-        // A password typed for one host is not for another.
-        let origin = address.origin();
+        if let Some(token) = &address.token {
+            self.prefilled = Some((self.address.read(cx).value().to_string(), token.clone()));
+            self.token
+                .update(cx, |state, cx| state.set_value(token.clone(), window, cx));
+        }
         // A second session with a host would end the first: show that one.
         if let Some(open) = self.tabs.iter().find(|session| session.origin == origin) {
             let id = open.id;

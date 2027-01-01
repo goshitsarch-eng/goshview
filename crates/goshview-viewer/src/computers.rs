@@ -370,6 +370,7 @@ impl Goshview {
         }
         self.address
             .update(cx, |state, cx| state.set_value(address, window, cx));
+        self.withdraw_token(window, cx);
         // Without one, Tailscale says who we are.
         self.token.update(cx, |state, cx| {
             state.set_value(token.unwrap_or_default(), window, cx);
