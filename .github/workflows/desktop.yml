@@ -123,6 +123,8 @@ jobs:
         run: bash packaging/ci/linux.sh
       - name: Build and test the private Cpak bundle
         if: runner.os == 'Linux'
+        env:
+          CPAK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash packaging/cpak/ci.sh
       - name: Package Windows
         if: runner.os == 'Windows'

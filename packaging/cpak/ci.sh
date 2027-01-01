@@ -18,6 +18,12 @@ curl -fsSL --retry 3 "https://github.com/Containerpak/cpak/releases/download/v2.
 echo "$storage  $tools/cpak-storaged" | sha256sum -c -
 chmod 755 "$tools/cpak" "$tools/cpak-storaged"
 export PATH="$tools:$PATH"
+# Install Cpak's executable-specific profile only on disposable hosted VMs.
+# Keep Ubuntu's user namespace restriction in place for all other programs.
+if [[ ${GITHUB_ACTIONS:-} == true && ${CPAK_RUNNER_ENVIRONMENT:-} == github-hosted ]] &&
+    grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+    cpak system setup
+fi
 bash packaging/cpak/build.sh "$arch"
 tar xf dist/goshview-*-"$arch"-cpak.tar -C "$tools"
 python3 "$tools"/goshview-*-"$arch"-cpak/local.py test
