@@ -305,9 +305,13 @@ fn rotating_cuts_off_direct_uploads() {
     let mut stream = upload.connect().unwrap();
     write!(stream, "{}Content-Length: 1000\r\n\r\nhalf", upload.head()).unwrap();
     eventually("the upload starts", || {
-        host.backend.calls.lock().unwrap().is_empty()
+        host.backend
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call == "upload started")
     });
-    std::thread::sleep(Duration::from_millis(100));
     host.local("POST", "/api/direct")
         .json(json!({"rotate": true}))
         .send();

@@ -86,6 +86,13 @@ impl Reader {
     }
 
     fn receive(&mut self, out: &mut [u8], until: Deadline) -> io::Result<usize> {
+        // An upload has a stall limit but no overall deadline. Winsock may
+        // leave an already pending recv asleep after another thread shuts
+        // down the socket. Start fresh reads so shutdown takes effect.
+        #[cfg(windows)]
+        if until.at.is_none() {
+            return self.receive_upload(out, until.timeout()?);
+        }
         self.stream.set_read_timeout(Some(until.timeout()?))?;
         loop {
             match self.stream.read(out) {
@@ -93,6 +100,30 @@ impl Reader {
                 result => return result,
             }
         }
+    }
+
+    #[cfg(any(windows, test))]
+    fn receive_upload(&mut self, out: &mut [u8], stall: Duration) -> io::Result<usize> {
+        let start = Instant::now();
+        let mut pause = Duration::from_millis(1);
+        self.stream.set_nonblocking(true)?;
+        let result = loop {
+            let left = stall.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                break Err(io::ErrorKind::TimedOut.into());
+            }
+            match self.stream.read(out) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(pause.min(left));
+                    pause = (pause * 2).min(Duration::from_millis(20));
+                }
+                result => break result,
+            }
+        };
+        // Responses and later keep-alive requests still use blocking I/O.
+        self.stream.set_nonblocking(false)?;
+        result
     }
 
     /// Reads more into the buffer; the end of the stream is an error.
@@ -537,6 +568,34 @@ impl Read for Body<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_reads_respect_stalls_and_shutdown() {
+        use std::net::{Ipv4Addr, Shutdown, TcpListener};
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let control = stream.try_clone().unwrap();
+        let mut reader = Reader::new(stream);
+        let mut buf = [0];
+        let short = Duration::from_millis(50);
+        let error = reader.receive_upload(&mut buf, short).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        client.write_all(b"x").unwrap();
+        assert_eq!(reader.receive_upload(&mut buf, short).unwrap(), 1);
+        assert_eq!(buf, *b"x");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(short);
+                control.shutdown(Shutdown::Both).unwrap();
+            });
+            let result = reader.receive_upload(&mut buf, Duration::from_secs(5));
+            match result {
+                Ok(n) => assert_eq!(n, 0),
+                Err(error) => assert_ne!(error.kind(), io::ErrorKind::TimedOut),
+            }
+        });
+    }
 
     fn parse(text: &str) -> Result<(Head, Framing), u16> {
         parse_head(text.as_bytes())

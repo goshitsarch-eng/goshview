@@ -256,6 +256,7 @@ impl Backend for FakeBackend {
     }
 
     fn upload(&self, upload: Upload, body: &mut dyn Read) -> Result<api::UploadResult, Error> {
+        self.call("upload started".into());
         let mut data = Vec::new();
         body.read_to_end(&mut data).map_err(|error| {
             self.call(format!("upload cut off: {}", upload.filename));
