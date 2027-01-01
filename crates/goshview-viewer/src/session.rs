@@ -883,8 +883,8 @@ impl Goshview {
                     call.request_keyframe();
                 }
             }
-            Event::Video(VideoEvent::Unsupported) => {
-                self.restart_in_h264(id, window, cx);
+            Event::Video(VideoEvent::Retry(mode)) => {
+                self.retry_video(id, mode, window, cx);
                 return;
             }
             Event::Video(VideoEvent::Failed(why)) => end = Some(why),

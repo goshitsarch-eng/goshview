@@ -72,6 +72,7 @@ impl Events {
 
 /// What a new session is to be.
 pub struct Dial {
+    pub mode: crate::video::Mode,
     pub address: Address,
     /// Sent only if the host asks for one.
     pub password: Option<String>,
@@ -85,6 +86,7 @@ pub struct Dial {
 /// Connects to a host and starts a session. Blocks.
 pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
     let Dial {
+        mode,
         address,
         password,
         client_id,
@@ -119,11 +121,24 @@ pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
             message: "The host has no display to share".into(),
             ..Failure::default()
         })?;
+    let codecs = &status.desktop.codecs;
+    let mode = mode
+        .choose(
+            codecs.iter().any(|codec| codec == "H265"),
+            codecs.is_empty() || codecs.iter().any(|codec| codec == "H264"),
+            goshview_codec::decode::hardware_available,
+        )
+        .ok_or_else(|| Failure {
+            message: "No compatible video decoder remains".into(),
+            ..Failure::default()
+        })?;
     let report = events.clone();
     let video =
-        Video::start(move |event| report.send(Event::Video(event))).map_err(|error| Failure {
-            message: error.to_string(),
-            ..Failure::default()
+        Video::start(mode, move |event| report.send(Event::Video(event))).map_err(|error| {
+            Failure {
+                message: error.to_string(),
+                ..Failure::default()
+            }
         })?;
     let sound = Sound::default();
     if !muted {
@@ -135,9 +150,7 @@ pub fn dial(request: Dial) -> Result<Box<Connected>, Failure> {
         audio: !muted,
         show_cursor: false,
         max_size: largest,
-        // Only where the GPU decodes it, and the host has said it sends it.
-        h265: goshview_codec::decode::decodes_h265()
-            && status.desktop.codecs.iter().any(|codec| codec == "H265"),
+        h265: mode.hevc(),
         ..CallOptions::default()
     };
     let decoder = video.clone();

@@ -12,7 +12,7 @@ use goshview_audio::AudioCapture;
 use goshview_audio::pipewire::PipeWireCapture;
 use goshview_capture::wlr::WlrCapture;
 use goshview_capture::{CaptureOptions, Compositor, Protocols};
-use goshview_codec::Encoder;
+use goshview_codec::{Backend as VideoBackend, Encoder};
 use goshview_input::{Clipboard, Contents, WaylandInput};
 use goshview_media::{BoxError, Codec, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
 use goshview_portal::{Portal, PortalConfig, PortalInput};
@@ -292,7 +292,8 @@ impl Desktop for LinuxDesktop {
     }
 
     fn encoder_free(&self, codec: VideoCodec) -> bool {
-        // Software stands behind the GPU for H.264, and behind nothing else.
+        // The viewer offers AVC alongside HEVC. Prefer an available AVC GPU
+        // over a CPU HEVC encoder when the HEVC GPU is absent or occupied.
         if codec != VideoCodec::H265 {
             return true;
         }
@@ -303,11 +304,14 @@ impl Desktop for LinuxDesktop {
             height: 360,
             fps: 30,
             bitrate_bps: 1_000_000,
-            h264_profile_idc: 0,
+            h264_profile_idc: 66,
             h264_profile_iop: 0,
             hdr: false,
         };
-        Encoder::new(trial).is_ok()
+        let gpu = |codec| {
+            Encoder::with_backends(EncoderConfig { codec, ..trial }, &[VideoBackend::Vaapi]).is_ok()
+        };
+        gpu(Codec::H265) || (!gpu(Codec::H264) && VideoBackend::SoftwareHevc.encodes(Codec::H265))
     }
 
     fn encoder_sizes(&self, codec: VideoCodec) -> Option<EncoderSizes> {
@@ -315,7 +319,7 @@ impl Desktop for LinuxDesktop {
             VideoCodec::H264 => Codec::H264,
             VideoCodec::H265 => Codec::H265,
         };
-        // Bounds only where the GPU is the one encoder, as it is for HEVC.
+        // Respect any bounds imposed by the available encoders.
         goshview_codec::sizes(codec).map(|sizes| EncoderSizes {
             min: sizes.min,
             max: sizes.max,

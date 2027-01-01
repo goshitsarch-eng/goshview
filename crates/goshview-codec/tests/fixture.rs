@@ -97,8 +97,13 @@ fn the_stored_frames_give_the_stored_pictures() {
     assert_eq!(decode(&mut decoder, &units[4..]), PICTURES[4..]);
 }
 
-/// H.265 is decoded on the GPU or not at all. `GOSHVIEW_REQUIRE_VAAPI` turns
-/// its absence into a failure.
+#[test]
+fn software_hevc_decodes_and_recovers() {
+    let decoder = Decoder::software_for(Codec::H265).unwrap();
+    assert!(!decoder.is_hardware());
+    check_hevc(decoder);
+}
+
 #[test]
 fn the_stored_h265_frames_give_the_stored_pictures() {
     if !decode::decodes_h265() {
@@ -107,14 +112,18 @@ fn the_stored_h265_frames_give_the_stored_pictures() {
             "GOSHVIEW_REQUIRE_VAAPI is set but nothing here decodes H.265"
         );
         eprintln!("skipping: nothing here decodes H.265");
-        assert!(Decoder::for_codec(Codec::H265).is_err());
+        assert!(Decoder::hardware_only(Codec::H265).is_err());
         return;
     }
-    let mut decoder = Decoder::for_codec(Codec::H265).expect("a decoder");
+    let decoder = Decoder::hardware_only(Codec::H265).expect("a decoder");
+    assert!(decoder.is_hardware());
+    check_hevc(decoder);
+}
+
+fn check_hevc(mut decoder: Decoder) {
     let units = split(H265_UNITS);
     assert_eq!(decode(&mut decoder, &units), H265_PICTURES);
     assert_eq!(SIZE.get(), (324, 242));
-    assert!(decoder.is_hardware());
 
     // A picture whose reference never came is refused, not guessed at.
     decoder.reset().expect("resets");

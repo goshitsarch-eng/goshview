@@ -436,6 +436,15 @@ impl Goshview {
 
     /// Connects to what the address field says.
     pub fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.connect_using(crate::video::Mode::Gpu265, window, cx);
+    }
+
+    pub(crate) fn connect_using(
+        &mut self,
+        mode: crate::video::Mode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.dialing.is_some() || self.shown.is_some() {
             return;
         }
@@ -484,6 +493,7 @@ impl Goshview {
         let attempt = self.attempt;
         let system = Arc::clone(&self.system);
         let request = Dial {
+            mode,
             address,
             password,
             client_id: self.config.client_id.clone(),
@@ -723,18 +733,20 @@ impl Goshview {
         cx.notify();
     }
 
-    /// Ends the session `id`. `why` says so where nobody asked for it.
-    /// Starts a session over whose H.265 turned out to be more than this
-    /// computer decodes. The new one is in H.264: H.265 is not asked for again
-    /// until the application is next started.
-    pub fn restart_in_h264(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keep decoder failures local to the session that encountered them.
+    pub fn retry_video(
+        &mut self,
+        id: u64,
+        mode: crate::video::Mode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.tab(id) else {
             return;
         };
         let origin = session.origin.clone();
         if origin.is_empty() || self.dialing.is_some() {
-            let why = "This computer could not decode the host's H.265 video. \
-                       Connect again to use H.264.";
+            let why = "Video decoding failed. Connect again to retry.";
             self.close_tab(id, Some(why.into()), window, cx);
             return;
         }
@@ -747,9 +759,9 @@ impl Goshview {
         self.close_tab(id, None, window, cx);
         // A new attempt starts from the pages, not from another tab.
         self.show_pages(window, cx);
-        let notice = "H.265 could not be decoded here, so connecting again with H.264";
+        let notice = "Video decoding failed. Reconnecting with the next available decoder.";
         self.tell(Status::Warning, notice, cx);
-        self.connect_to(origin, token, window, cx);
+        self.connect_to_using(origin, token, mode, window, cx);
     }
 
     pub fn close_tab(

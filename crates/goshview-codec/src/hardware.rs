@@ -82,6 +82,13 @@ pub(crate) struct Decoder {
     pub(crate) frame: Frame,
 }
 
+pub(crate) fn available() -> bool {
+    Display::open().is_some_and(|display| {
+        display.decodes(va::PROFILE_H264_CONSTRAINED_BASELINE)
+            || display.decodes(va::PROFILE_H264_HIGH)
+    })
+}
+
 impl Decoder {
     /// `None` without a GPU and driver that decode H.264.
     pub(crate) fn new() -> Option<Self> {

@@ -78,6 +78,7 @@ pub fn available(backend: Backend, codec: Codec) -> bool {
     if !available {
         let require = match backend {
             Backend::Vaapi => "GOSHVIEW_REQUIRE_VAAPI_ENCODE",
+            Backend::SoftwareHevc => return false,
             Backend::X264 => "GOSHVIEW_REQUIRE_X264",
             Backend::OpenH264 => "GOSHVIEW_REQUIRE_OPENH264",
             _ => unreachable!(),

@@ -6,7 +6,7 @@
 //! I and P slices. Anything else is [`Fault::Unsupported`], for the software
 //! decoder to take over.
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(crate) mod continuity;
 pub mod dpb;
 

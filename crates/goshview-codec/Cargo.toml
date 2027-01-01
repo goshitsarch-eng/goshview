@@ -11,6 +11,10 @@ publish.workspace = true
 [dependencies]
 goshview-media = { path = "../goshview-media" }
 libloading = "0.9"
+nc-h264 = { package = "nanocodec-h264", version = "0.18.0" }
+nc-hevc = { package = "nanocodec-hevc", version = "0.18.0" }
+nc-encoder = { package = "nanocodec-encoder", version = "0.18.0" }
+nc-common = { package = "nanocodec-common", version = "0.18.0" }
 yuv = "0.8.23"
 
 # VideoToolbox, the decoder macOS has.
@@ -19,3 +23,9 @@ objc2-core-foundation = "0.3"
 objc2-core-media = "0.3"
 objc2-core-video = "0.3"
 objc2-video-toolbox = "0.3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com",
+] }

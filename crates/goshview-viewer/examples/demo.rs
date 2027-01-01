@@ -195,7 +195,7 @@ impl System for Demo {
         Ok(Box::new(Connected {
             host: Arc::new(Host::new(request.address)),
             call: None,
-            video: Video::start(|_| {}).map_err(|_| nobody())?,
+            video: Video::start(request.mode, |_| {}).map_err(|_| nobody())?,
             sound: Sound::default(),
             has_audio: true,
             name,

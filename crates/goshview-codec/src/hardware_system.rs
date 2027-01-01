@@ -1,12 +1,16 @@
-//! macOS decodes through VideoToolbox, on the GPU where the system can. It
+//! Native GPU decoding through VideoToolbox or Media Foundation. It
 //! keeps the reference pictures itself, so all there is to do is hand it the
 //! parameter sets and the slices, the slices behind lengths in place of Annex
 //! B's start codes.
 
-use crate::ffi::vt::Session;
+use crate::ffi::system::Session;
 use crate::h264;
+use goshview_media::Codec;
+pub(crate) fn available() -> bool {
+    crate::ffi::system::available(Codec::H264)
+}
 
-pub(crate) use crate::ffi::vt::Frame;
+pub(crate) use crate::ffi::system::Frame;
 
 pub(crate) enum Error {
     /// The stream is damaged; decoding can go on from a keyframe.
@@ -29,7 +33,7 @@ pub(crate) struct Decoder {
 
 impl Decoder {
     pub(crate) fn new() -> Option<Self> {
-        Some(Self::default())
+        available().then(Self::default)
     }
 
     /// Forgets the stream so far, to start again at a keyframe.
@@ -94,15 +98,19 @@ impl Decoder {
                     .chain(&self.picture_sets)
                     .map(Vec::as_slice)
                     .collect();
-                let new =
-                    Session::new(&sets).ok_or(Error::Unable("VideoToolbox would not start"))?;
+                let new = Session::new(Codec::H264, &sets)
+                    .ok_or(Error::Unable("hardware decoder would not start"))?;
                 self.session.insert(new)
             }
         };
         let decoded = session.decode(&self.sample, &mut self.frame);
         decoded.map_err(|_status| {
             self.reset();
-            Error::Damaged
+            if keyframe {
+                Error::Unable("hardware refused the keyframe")
+            } else {
+                Error::Damaged
+            }
         })
     }
 }

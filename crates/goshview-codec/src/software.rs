@@ -124,7 +124,7 @@ impl Software {
                 threads,
             })
             .map(Library::OpenH264),
-            Backend::Vaapi => Err("VA-API is not a software backend"),
+            Backend::Vaapi | Backend::SoftwareHevc => Err("not a software H.264 backend"),
         }
         .map_err(EncodeError::Start)?;
         Ok(Self {

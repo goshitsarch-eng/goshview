@@ -1,12 +1,15 @@
-//! The little of VideoToolbox the viewer needs: H.264 in, NV12 out.
+//! The little of VideoToolbox the viewer needs: H.264 or HEVC in, NV12 out.
 
+use goshview_media::Codec;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString};
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, kCMBlockBufferAssureMemoryNowFlag,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets,
+    CMVideoFormatDescriptionCreateFromHEVCParameterSets, kCMBlockBufferAssureMemoryNowFlag,
+    kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
 use objc2_core_video::{
     CVImageBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
@@ -17,8 +20,18 @@ use objc2_core_video::{
 };
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
-    VTDecompressionSession,
+    VTDecompressionSession, VTIsHardwareDecodeSupported,
+    kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
 };
+
+pub(crate) fn available(codec: Codec) -> bool {
+    let code = match codec {
+        Codec::H264 => kCMVideoCodecType_H264,
+        Codec::H265 => kCMVideoCodecType_HEVC,
+    };
+    // SAFETY: both are defined CoreMedia codec identifiers.
+    unsafe { VTIsHardwareDecodeSupported(code) }
+}
 
 /// A picture in NV12, both planes `width` bytes a row.
 #[derive(Default)]
@@ -44,7 +57,7 @@ struct Output<'a> {
 impl Session {
     /// A session for the stream that `parameter_sets`, sequence sets first,
     /// describe.
-    pub(crate) fn new(parameter_sets: &[&[u8]]) -> Option<Self> {
+    pub(crate) fn new(codec: Codec, parameter_sets: &[&[u8]]) -> Option<Self> {
         let pointers = parameter_sets
             .iter()
             .map(|set| NonNull::new(set.as_ptr().cast_mut()))
@@ -54,14 +67,25 @@ impl Session {
         // SAFETY: both arrays have the length given and, like the sets they
         // point to, live through the call, which only reads them.
         let status = unsafe {
-            CMVideoFormatDescriptionCreateFromH264ParameterSets(
-                None,
-                pointers.len(),
-                NonNull::new(pointers.as_ptr().cast_mut())?,
-                NonNull::new(sizes.as_ptr().cast_mut())?,
-                4,
-                NonNull::from(&mut format),
-            )
+            match codec {
+                Codec::H265 => CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                    None,
+                    pointers.len(),
+                    NonNull::new(pointers.as_ptr().cast_mut())?,
+                    NonNull::new(sizes.as_ptr().cast_mut())?,
+                    4,
+                    None,
+                    NonNull::from(&mut format),
+                ),
+                Codec::H264 => CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    None,
+                    pointers.len(),
+                    NonNull::new(pointers.as_ptr().cast_mut())?,
+                    NonNull::new(sizes.as_ptr().cast_mut())?,
+                    4,
+                    NonNull::from(&mut format),
+                ),
+            }
         };
         let format = NonNull::new(format.cast_mut()).filter(|_| status == 0)?;
         // SAFETY: it was just created, and the one reference is ours.
@@ -71,6 +95,10 @@ impl Session {
         // SAFETY: a constant of CoreVideo's.
         let key: &CFString = unsafe { kCVPixelBufferPixelFormatTypeKey };
         let attributes = CFDictionary::from_slices(&[key], &[&*nv12]);
+        // SAFETY: a VideoToolbox constant. CPU fallback belongs to the call planner.
+        let require =
+            unsafe { kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder };
+        let specification = CFDictionary::from_slices(&[require], &[CFBoolean::new(true)]);
         let callback = VTDecompressionOutputCallbackRecord {
             decompressionOutputCallback: Some(decoded),
             decompressionOutputRefCon: ptr::null_mut(),
@@ -82,7 +110,7 @@ impl Session {
             VTDecompressionSession::create(
                 None,
                 &format,
-                None,
+                Some(specification.as_opaque()),
                 Some(attributes.as_opaque()),
                 &callback,
                 NonNull::from(&mut session),

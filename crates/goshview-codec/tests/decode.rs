@@ -512,8 +512,7 @@ fn the_preferred_backend_is_chosen() {
             .find(|backend| backend.is_available())
     );
     assert_eq!(probe.h264, first.is_some());
-    // Only the GPU encodes HEVC.
-    assert_eq!(probe.hevc, Backend::Vaapi.encodes(Codec::H265));
+    assert!(probe.hevc && Backend::SoftwareHevc.encodes(Codec::H265));
     for software in [Backend::X264, Backend::OpenH264] {
         assert!(!software.encodes(Codec::H265));
     }
@@ -528,5 +527,29 @@ fn the_preferred_backend_is_chosen() {
         })
         .join()
         .unwrap();
+    }
+}
+
+#[test]
+fn software_hevc_round_trip_and_forced_keyframe() {
+    let mut config = config(322, 242, 4_000_000);
+    config.codec = Codec::H265;
+    let mut encoder = Encoder::with_backends(config, &[Backend::SoftwareHevc]).unwrap();
+    let mut decoder = goshview_codec::decode::Decoder::software_for(Codec::H265).unwrap();
+    for i in 0..6 {
+        let image = Image::text(322, 242, i * 2).packed();
+        if i == 3 {
+            encoder.set_bitrate(2_000_000).unwrap();
+        }
+        let packet = encode(&mut encoder, &image, i, i == 4);
+        if i == 0 || i == 4 {
+            assert!(packet.keyframe);
+            decoder.reset().unwrap();
+        }
+        let frame = decoder.decode(&packet.data).unwrap().unwrap();
+        assert_eq!((frame.width(), frame.height()), (322, 242));
+        let mut pixels = Vec::new();
+        frame.to_bgra(&mut pixels);
+        assert_eq!(pixels.len(), 322 * 242 * 4);
     }
 }

@@ -1,7 +1,5 @@
 //! H.265 decoding on the GPU with VA-API. As for H.264, the driver takes
 //! slices one at a time and leaves the stream's bookkeeping to its caller.
-//! There is no decoder for H.265 in software here: what this one cannot do,
-//! the viewer asks for as H.264.
 
 use crate::ffi::va::hevc::{
     self, NO_REFERENCE, PictureParameters, SliceParameters, parsing_bits, picture_bits, slice_bits,

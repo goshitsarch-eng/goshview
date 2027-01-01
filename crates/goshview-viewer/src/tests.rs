@@ -36,6 +36,7 @@ use crate::video::Video;
 /// What one attempt to connect asked for.
 #[derive(Debug, Clone, PartialEq)]
 struct Asked {
+    mode: crate::video::Mode,
     origin: String,
     token: Option<String>,
     password: Option<String>,
@@ -140,6 +141,7 @@ impl System for Fake {
 
     fn dial(&self, request: Dial) -> Result<Box<Connected>, Failure> {
         self.dialed.lock().unwrap().push(Asked {
+            mode: request.mode,
             origin: request.address.origin(),
             token: request.address.token.clone(),
             password: request.password,
@@ -160,7 +162,7 @@ impl System for Fake {
         Ok(Box::new(Connected {
             host: Arc::new(Host::new(request.address)),
             call: None,
-            video: Video::start(|_| {}).expect("a thread"),
+            video: Video::start(request.mode, |_| {}).expect("a thread"),
             sound: Sound::default(),
             has_audio: false,
             name,
@@ -1060,7 +1062,7 @@ fn video_that_cannot_be_decoded_starts_the_session_over(cx: &mut TestAppContext)
     let shown = view.read_with(cx, |view, _| view.shown().expect("a session"));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            let event = Event::Video(crate::video::VideoEvent::Unsupported);
+            let event = Event::Video(crate::video::VideoEvent::Retry(crate::video::Mode::Gpu264));
             this.session_event(shown, event, window, cx);
         });
     });
@@ -1069,6 +1071,8 @@ fn video_that_cannot_be_decoded_starts_the_session_over(cx: &mut TestAppContext)
     let dialed = fake.dialed();
     assert_eq!(dialed.len(), 3);
     assert_eq!(dialed[2].origin, dialed[1].origin);
+    assert_eq!(dialed[1].mode, crate::video::Mode::Gpu265);
+    assert_eq!(dialed[2].mode, crate::video::Mode::Gpu264);
     assert_eq!(
         tabs(cx, &view),
         (names(&["one", "two"]), Some("two".into()))

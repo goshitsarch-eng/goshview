@@ -1,11 +1,10 @@
 //! Decoding for the viewer. H.264 is decoded on the GPU where that works,
-//! through VA-API on Linux and VideoToolbox on macOS, and otherwise with
-//! OpenH264. H.265 is decoded on the GPU through VA-API or not at all.
+//! through VA-API, VideoToolbox or Media Foundation. Both codecs also have
+//! bundled CPU decoders. H.264 uses OpenH264 first when installed.
 
+use nc_common::{ChromaFormat, PlaneIndex, decode::DecodeError as PortableError};
 use std::error::Error;
 use std::fmt;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use goshview_media::Codec;
 
@@ -27,7 +26,7 @@ pub enum DecodeError {
     Stream(i32),
     /// The library returned a picture that makes no sense.
     Picture,
-    /// Nothing here decodes this stream. It is H.265, and H.264 would do.
+    /// The next decoder or codec should be tried.
     Unsupported,
 }
 
@@ -37,7 +36,7 @@ impl fmt::Display for DecodeError {
             Self::Unavailable => f.write_str("libopenh264 is needed to show the video"),
             Self::Stream(state) => write!(f, "the video stream is damaged (state {state:#x})"),
             Self::Picture => f.write_str("the decoder returned an impossible picture"),
-            Self::Unsupported => f.write_str("this computer cannot decode the host's H.265"),
+            Self::Unsupported => f.write_str("the selected decoder cannot show this video"),
         }
     }
 }
@@ -221,7 +220,7 @@ impl<'a> From<Planes<'a>> for Picture<'a> {
     }
 }
 
-/// An H.264 decoder for one stream.
+/// A decoder for one stream.
 ///
 /// It decodes on the GPU where the system offers to. A stream the GPU turns out not
 /// to manage is handed to OpenH264 for good.
@@ -232,20 +231,63 @@ impl<'a> From<Planes<'a>> for Picture<'a> {
 pub struct Decoder(Backend);
 
 enum Backend {
-    Hardware(Box<hardware::Decoder>),
+    Hardware(Box<hardware::Decoder>, bool),
+    SoftwareHevc(nc_hevc::Decoder),
+    SoftwareAvc(Box<nc_h264::Decoder>),
     Software(openh264_decode::Decoder),
     Hevc(Box<hardware_hevc::Decoder>),
 }
 
-/// An H.265 stream turned out to be more than the GPU's decoder does.
-static H265_FAILED: AtomicBool = AtomicBool::new(false);
+fn portable_error(error: PortableError) -> DecodeError {
+    match error {
+        PortableError::Unsupported(_)
+        | PortableError::LimitExceeded(_)
+        | PortableError::InvalidData(_) => DecodeError::Unsupported,
+        _ => DecodeError::Stream(0),
+    }
+}
 
-/// Whether to ask hosts for H.265: a GPU here decodes it, and has not since
-/// failed to.
+fn portable_picture(
+    frame: Option<nc_common::ShownPicture<'_>>,
+) -> Result<Option<Picture<'_>>, DecodeError> {
+    let Some(frame) = frame else {
+        return Ok(None);
+    };
+    let [y, u, v] = PlaneIndex::ALL.map(|plane| frame.plane(plane));
+    if frame.chroma_format() != ChromaFormat::Yuv420 || u.stride() != v.stride() {
+        return Err(DecodeError::Unsupported);
+    }
+    Ok(Some(Picture {
+        width: frame.width(),
+        height: frame.height(),
+        y: y.data(),
+        y_stride: y.stride(),
+        chroma: Chroma::Planar {
+            u: u.data(),
+            v: v.data(),
+            stride: u.stride(),
+        },
+    }))
+}
+
+fn limits() -> nc_common::DecodeLimits {
+    nc_common::DecodeLimits {
+        memory: Some(512 * 1024 * 1024),
+        ..Default::default()
+    }
+}
+
+pub fn hardware_available(codec: Codec) -> bool {
+    std::env::var_os(SOFTWARE_ONLY).is_none()
+        && match codec {
+            Codec::H265 => hardware_hevc::available(),
+            Codec::H264 => hardware::available(),
+        }
+}
+
+/// Whether the system offers hardware HEVC decoding.
 pub fn decodes_h265() -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    let found = || std::env::var_os(SOFTWARE_ONLY).is_none() && hardware_hevc::available();
-    *FOUND.get_or_init(found) && !H265_FAILED.load(Ordering::Relaxed)
+    hardware_available(Codec::H265)
 }
 
 /// Set to anything, it keeps [`Decoder::new`] off the GPU.
@@ -256,22 +298,47 @@ impl Decoder {
         if std::env::var_os(SOFTWARE_ONLY).is_none()
             && let Some(decoder) = hardware::Decoder::new()
         {
-            return Ok(Self(Backend::Hardware(Box::new(decoder))));
+            return Ok(Self(Backend::Hardware(Box::new(decoder), true)));
         }
-        Self::software()
+        Self::software_for(Codec::H264)
     }
 
     /// A decoder for streams of `codec`.
     pub fn for_codec(codec: Codec) -> Result<Self, DecodeError> {
         match codec {
             Codec::H264 => Self::new(),
-            Codec::H265 => hardware_hevc::Decoder::new()
-                .map(|decoder| Self(Backend::Hevc(Box::new(decoder))))
-                .ok_or_else(|| {
-                    H265_FAILED.store(true, Ordering::Relaxed);
-                    DecodeError::Unsupported
-                }),
+            Codec::H265 => Self::hardware_only(codec).or_else(|_| Self::software_for(codec)),
         }
+    }
+
+    /// Never silently cross from GPU to CPU during a negotiated call.
+    pub fn hardware_only(codec: Codec) -> Result<Self, DecodeError> {
+        if std::env::var_os(SOFTWARE_ONLY).is_some() {
+            return Err(DecodeError::Unsupported);
+        }
+        match codec {
+            Codec::H264 => hardware::Decoder::new().map(|d| Backend::Hardware(Box::new(d), false)),
+            Codec::H265 => hardware_hevc::Decoder::new().map(|d| Backend::Hevc(Box::new(d))),
+        }
+        .map(Self)
+        .ok_or(DecodeError::Unsupported)
+    }
+
+    pub fn software_for(codec: Codec) -> Result<Self, DecodeError> {
+        match codec {
+            Codec::H264 => Ok(Self::software().unwrap_or_else(|_| Self::portable_avc())),
+            Codec::H265 => {
+                let mut decoder = nc_hevc::Decoder::new();
+                decoder.set_limits(limits());
+                Ok(Self(Backend::SoftwareHevc(decoder)))
+            }
+        }
+    }
+
+    fn portable_avc() -> Self {
+        let mut decoder = Box::new(nc_h264::Decoder::new());
+        decoder.set_limits(limits());
+        Self(Backend::SoftwareAvc(decoder))
     }
 
     /// A decoder that does not touch the GPU.
@@ -283,16 +350,18 @@ impl Decoder {
 
     /// Whether pictures are being decoded on the GPU.
     pub fn is_hardware(&self) -> bool {
-        matches!(self.0, Backend::Hardware(_) | Backend::Hevc(_))
+        matches!(self.0, Backend::Hardware(..) | Backend::Hevc(_))
     }
 
     /// Forgets a damaged stream, to start again at a keyframe.
     pub fn reset(&mut self) -> Result<(), DecodeError> {
         match &mut self.0 {
-            Backend::Hardware(decoder) => decoder.reset(),
+            Backend::Hardware(decoder, _) => decoder.reset(),
+            Backend::SoftwareHevc(decoder) => decoder.restart(),
+            Backend::SoftwareAvc(decoder) => decoder.restart(),
             Backend::Hevc(decoder) => decoder.reset(),
             // A decoder that failed is not trusted to carry on.
-            Backend::Software(_) => *self = Self::software()?,
+            Backend::Software(_) => *self = Self::software_for(Codec::H264)?,
         }
         Ok(())
     }
@@ -300,16 +369,19 @@ impl Decoder {
     /// Takes the next access unit, in Annex B form, and returns a picture if
     /// one is ready.
     pub fn decode(&mut self, access_unit: &[u8]) -> Result<Option<Picture<'_>>, DecodeError> {
-        if let Backend::Hardware(decoder) = &mut self.0 {
+        if let Backend::Hardware(decoder, automatic) = &mut self.0 {
             match decoder.decode(access_unit) {
                 Ok(false) => return Ok(None),
                 Ok(true) => {}
                 Err(hardware::Error::Damaged) => return Err(DecodeError::Stream(0)),
                 Err(hardware::Error::Unable(why)) => {
+                    if !*automatic {
+                        return Err(DecodeError::Unsupported);
+                    }
                     eprintln!("goshview: decoding in software from here on: {why}");
                     // A keyframe decodes at once; anything else is an error
                     // here, which has the viewer ask for a keyframe.
-                    *self = Self::software()?;
+                    *self = Self::software_for(Codec::H264)?;
                 }
             }
         }
@@ -320,13 +392,20 @@ impl Decoder {
                 Err(hardware::Error::Damaged) => return Err(DecodeError::Stream(0)),
                 Err(hardware::Error::Unable(why)) => {
                     eprintln!("goshview: H.265 cannot be decoded here: {why}");
-                    H265_FAILED.store(true, Ordering::Relaxed);
                     return Err(DecodeError::Unsupported);
                 }
             }
         }
         let frame = match &mut self.0 {
-            Backend::Hardware(decoder) => &decoder.frame,
+            Backend::Hardware(decoder, _) => &decoder.frame,
+            Backend::SoftwareHevc(decoder) => {
+                decoder.decode_shown(access_unit).map_err(portable_error)?;
+                return portable_picture(decoder.shown());
+            }
+            Backend::SoftwareAvc(decoder) => {
+                decoder.decode_shown(access_unit).map_err(portable_error)?;
+                return portable_picture(decoder.shown());
+            }
             Backend::Hevc(decoder) => &decoder.frame,
             Backend::Software(decoder) => {
                 return Ok(decoder.decode(access_unit)?.map(Picture::from));
@@ -347,7 +426,17 @@ impl Decoder {
     /// A picture still held back, once the stream has ended.
     pub fn flush(&mut self) -> Result<Option<Picture<'_>>, DecodeError> {
         match &mut self.0 {
-            Backend::Hardware(_) | Backend::Hevc(_) => Ok(None),
+            Backend::Hardware(..) | Backend::Hevc(_) => Ok(None),
+            Backend::SoftwareAvc(decoder) => {
+                decoder.flush();
+                decoder.next_shown();
+                portable_picture(decoder.shown())
+            }
+            Backend::SoftwareHevc(decoder) => {
+                decoder.flush().map_err(portable_error)?;
+                decoder.next_shown();
+                portable_picture(decoder.shown())
+            }
             Backend::Software(decoder) => Ok(decoder.flush()?.map(Picture::from)),
         }
     }
@@ -356,6 +445,23 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_avc_decodes_without_a_system_codec() {
+        let mut decoder = Decoder::portable_avc();
+        let mut data = include_bytes!("../tests/data/pictures.units").as_slice();
+        let mut count = 0;
+        while let Some((length, rest)) = data.split_first_chunk::<4>() {
+            let (unit, tail) = rest.split_at(u32::from_be_bytes(*length) as usize);
+            if let Some(frame) = decoder.decode(unit).unwrap() {
+                assert_eq!((frame.width(), frame.height()), (130, 98));
+                count += 1;
+            }
+            data = tail;
+        }
+        count += usize::from(decoder.flush().unwrap().is_some());
+        assert_eq!(count, 5);
+    }
 
     /// BT.709 limited range in fixed point. Luma below black counts as black.
     fn reference(y: u8, u: u8, v: u8) -> [u8; 4] {

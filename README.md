@@ -85,15 +85,13 @@ these. While a menu of the window is open, the keys work the menu.
 
 Viewer and host agree on the best video both can do, by themselves:
 
-- **H.265 where both have it**, which gives a sharper picture than H.264 at the
-  same bitrate, and H.264 otherwise. The viewer asks for H.265 when its GPU
-  decodes it and the host says it encodes it. TailRemote hosts are asked the
-  same way.
-- **On the GPU where there is one.** The viewer decodes through VA-API on Linux
-  and VideoToolbox on macOS; `goshview-host` encodes through VA-API. Without a
-  GPU that does it, H.264 is decoded and encoded on the CPU. H.265 is never done
-  on the CPU: a session uses H.264 instead, and one whose H.265 turns out not to
-  decode connects again with H.264.
+- **Hardware first on Linux, macOS and Windows.** Each connection tries
+  H.265 on the GPU, H.264 on the GPU, H.265 on the CPU, then H.264 on the CPU.
+  The viewer skips unavailable options and reconnects when changing codecs.
+  A new connection starts from the top.
+- Linux uses VA-API, macOS uses VideoToolbox and Windows uses Media Foundation
+  with D3D11. Both software decoders are bundled. H.264 uses OpenH264 when installed.
+  The Linux host checks GPU availability before accepting an H.265 request.
 - **Bitrate and frame rate follow the network.** The host lowers the bitrate
   when the connection cannot carry it. When that leaves too few bits for a sharp
   picture at the full rate, the viewer asks for fewer pictures a second, down
@@ -105,14 +103,10 @@ Viewer and host agree on the best video both can do, by themselves:
 The header shows what a session is using: `H.265 decoded on the GPU`, the size
 and the megabits a second arriving.
 
-- H.265 decoding is Linux's only so far: the viewer asks for H.264 on macOS and
-  Windows.
 - GPU encoding and decoding on Linux have only been tried on an Apple M5, with
   the v4l2-request VA-API driver. `goshview-host` uses a GPU's encoder only
-  where the driver writes the stream's headers itself; with others it encodes
-  H.264 on the CPU.
-- That chip runs two encoders at a time. A third viewer at once gets H.264
-  encoded on the CPU.
+  where the driver writes the stream's headers itself. When both GPU encoders
+  are unavailable, the host uses software for the negotiated codec.
 - The picture counts at which the frame rate is lowered are goshview's own
   choice, not measured against people's judgement.
 
@@ -187,8 +181,8 @@ session**, and Hyprland support has only met a stand-in.
 - Viewer: shortcuts your desktop keeps for itself (Super, Alt+Tab) are not sent
   on. On macOS it has been built and opened, on Apple silicon, but not yet tried
   against another computer; it decodes video with VideoToolbox and has no sound
-  yet. It has not run on Windows: its code compiles for it, without sound or
-  decoding on the GPU. Linux's GPU decoding has only been tried on an Apple M5.
+  yet. Native GPU playback on macOS and Windows still needs
+  verification. Linux's GPU decoding has only been tried on an Apple M5.
   H.265 with a TailRemote host has not been tried yet.
 - The window has not been tried with a screen reader, and on GNOME only in a
   headless mutter, not in a real desktop session since it was rebuilt.
@@ -325,9 +319,8 @@ Running it needs:
 - PipeWire
 - a Vulkan driver, for the viewer
 - optionally libva and a VA-API driver, for the viewer to decode video on the
-  GPU and the host to encode it there, and for H.265 at all. Without them video
-  is H.264, decoded and encoded on the CPU, as it is decoded when
-  `GOSHVIEW_SOFTWARE_DECODE=1` is set.
+  GPU and the host to encode it there. Set `GOSHVIEW_SOFTWARE_DECODE=1`
+  to skip both GPU decoders.
 - Tailscale, for the machine list and for Tailscale mode
 
 ## Run

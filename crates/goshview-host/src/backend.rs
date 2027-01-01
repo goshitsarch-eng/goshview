@@ -45,9 +45,7 @@ pub trait Desktop: Send + Sync + 'static {
         None
     }
 
-    /// Whether an encoder for `codec` would start just now. A GPU runs only
-    /// so many at once, and nothing but the GPU encodes H.265: a session
-    /// that agreed on it with none to be had would show no picture at all.
+    /// Whether to accept the requested codec given current hardware availability.
     fn encoder_free(&self, codec: VideoCodec) -> bool {
         let _ = codec;
         true

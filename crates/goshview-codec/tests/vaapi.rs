@@ -526,7 +526,7 @@ fn hevc_from_the_gpu_decodes_to_what_went_in() {
 }
 
 #[test]
-fn software_alone_does_not_encode_hevc() {
+fn software_hevc_is_available_even_without_vaapi() {
     let config = hevc(640, 360, 2_000_000);
     let software = [Backend::X264, Backend::OpenH264];
     match Encoder::with_backends(config, &software) {
@@ -534,15 +534,12 @@ fn software_alone_does_not_encode_hevc() {
         Err(other) => panic!("{other}"),
         Ok(encoder) => panic!("{} encodes HEVC", encoder.backend_name()),
     }
-    // With every backend, it is the GPU's or nobody's.
-    let probe = goshview_codec::probe();
-    assert_eq!(probe.hevc, Backend::Vaapi.encodes(Codec::H265));
-    if !probe.hevc {
-        assert!(matches!(
-            Encoder::new(config),
-            Err(EncodeError::NoBackend(_))
-        ));
-        assert_eq!(goshview_codec::sizes(Codec::H265), None);
+    assert!(goshview_codec::probe().hevc);
+    assert_eq!(goshview_codec::sizes(Codec::H265), None);
+    let cpu = Encoder::with_backends(config, &[Backend::SoftwareHevc]).unwrap();
+    assert_eq!(cpu.backend_name(), "sw_hevc");
+    if !Backend::Vaapi.encodes(Codec::H265) {
+        assert_eq!(Encoder::new(config).unwrap().backend_name(), "sw_hevc");
     }
 }
 
@@ -551,8 +548,7 @@ fn pictures_the_gpu_does_not_take_are_refused_at_the_start() {
     let Some(_gpu) = turn(Codec::H265) else {
         return;
     };
-    // Only the GPU encodes HEVC, so its bounds are the bounds.
-    let sizes = goshview_codec::sizes(Codec::H265).expect("the GPU encodes HEVC");
+    let sizes = goshview_codec::hardware_sizes(Codec::H265).expect("the GPU encodes HEVC");
     eprintln!("vaapi HEVC takes {sizes:?}");
     let (min, max) = (sizes.min, sizes.max);
     // The widest picture of the smallest height, and of the most pixels.
@@ -588,8 +584,13 @@ fn pictures_the_gpu_does_not_take_are_refused_at_the_start() {
                 "{codec:?} {width}x{height}"
             );
         }
-        // With every backend, HEVC still has nowhere to go.
-        assert!(Encoder::new(hevc(width, height, 4_000_000)).is_err());
+        // Outside the GPU bounds, only software may accept this size.
+        let config = hevc(width, height, 4_000_000);
+        let cpu = Encoder::with_backends(config, &[Backend::SoftwareHevc]).is_ok();
+        assert_eq!(
+            Encoder::new(config).map(|e| e.backend_name()).ok(),
+            cpu.then_some("sw_hevc")
+        );
     }
     // H.264 goes to software, if there is any.
     let software = [Backend::X264, Backend::OpenH264];

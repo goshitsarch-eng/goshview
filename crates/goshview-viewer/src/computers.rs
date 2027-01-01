@@ -354,6 +354,17 @@ impl Goshview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.connect_to_using(address, token, crate::video::Mode::Gpu265, window, cx);
+    }
+
+    pub(crate) fn connect_to_using(
+        &mut self,
+        address: String,
+        token: Option<String>,
+        mode: crate::video::Mode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.dialing.is_some() {
             return;
         }
@@ -363,7 +374,7 @@ impl Goshview {
         self.token.update(cx, |state, cx| {
             state.set_value(token.unwrap_or_default(), window, cx);
         });
-        self.connect(window, cx);
+        self.connect_using(mode, window, cx);
     }
 
     fn by_address(&self, cx: &mut Context<Self>) -> impl IntoElement {

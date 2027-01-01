@@ -5,9 +5,8 @@
 //! failing to encode, as `linux/src/encoder/tr_encoder.c` does.
 //!
 //! On Linux the GPU is tried first, through VA-API: H.264 and HEVC, where its
-//! driver writes the stream's headers itself. Behind it is software H.264
-//! through libx264 or libopenh264, whichever is installed. All three are
-//! loaded at run time, and none is needed to build or to start.
+//! driver writes the stream's headers itself. Software HEVC is bundled.
+//! H.264 software encoding uses libx264 or libopenh264 at run time.
 //!
 //! ```no_run
 //! use std::time::Instant;
@@ -49,18 +48,29 @@ mod ffi;
 // Parsed for the VA-API decoder, which is Linux's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod h264;
-#[cfg_attr(target_os = "macos", path = "hardware_vt.rs")]
 #[cfg_attr(
-    not(any(target_os = "linux", target_os = "macos")),
+    any(target_os = "macos", target_os = "windows"),
+    path = "hardware_system.rs"
+)]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
     path = "hardware_none.rs"
 )]
 mod hardware;
 // Parsed for the VA-API decoder too.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod h265;
-#[cfg_attr(not(target_os = "linux"), path = "hevc_none.rs")]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "windows"),
+    path = "hevc_system.rs"
+)]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    path = "hevc_none.rs"
+)]
 mod hardware_hevc;
 mod software;
+mod software_hevc;
 #[cfg(target_os = "linux")]
 mod vaapi;
 
@@ -80,6 +90,7 @@ pub enum Backend {
     /// write the stream's headers themselves, and has been tried on one chip
     /// only, the Apple M5.
     Vaapi,
+    SoftwareHevc,
     X264,
     OpenH264,
 }
@@ -87,14 +98,20 @@ pub enum Backend {
 impl Backend {
     /// Every backend there is on this system, most preferred first.
     #[cfg(target_os = "linux")]
-    pub const ALL: [Backend; 3] = [Backend::Vaapi, Backend::X264, Backend::OpenH264];
+    pub const ALL: [Backend; 4] = [
+        Backend::Vaapi,
+        Backend::SoftwareHevc,
+        Backend::X264,
+        Backend::OpenH264,
+    ];
     #[cfg(not(target_os = "linux"))]
-    pub const ALL: [Backend; 2] = [Backend::X264, Backend::OpenH264];
+    pub const ALL: [Backend; 3] = [Backend::SoftwareHevc, Backend::X264, Backend::OpenH264];
 
     /// The tag [`VideoEncoder::backend_name`] reports.
     pub fn name(self) -> &'static str {
         match self {
             Self::Vaapi => "vaapi",
+            Self::SoftwareHevc => "sw_hevc",
             Self::X264 => "sw_x264",
             Self::OpenH264 => "sw_openh264",
         }
@@ -113,6 +130,7 @@ impl Backend {
             Self::Vaapi => vaapi::encodes(codec).is_some(),
             #[cfg(not(target_os = "linux"))]
             Self::Vaapi => false,
+            Self::SoftwareHevc => codec == Codec::H265,
             Self::X264 => codec == Codec::H264 && ffi::x264::available(),
             Self::OpenH264 => codec == Codec::H264 && ffi::openh264::available(),
         }
@@ -124,6 +142,7 @@ impl Backend {
             Self::Vaapi => Ok(Box::new(vaapi::Vaapi::new(config)?)),
             #[cfg(not(target_os = "linux"))]
             Self::Vaapi => Err(EncodeError::Unsupported("VA-API is Linux's")),
+            Self::SoftwareHevc => Ok(Box::new(software_hevc::Hevc::new(config)?)),
             Self::X264 | Self::OpenH264 => Ok(Box::new(software::Software::new(self, config)?)),
         }
     }
@@ -135,7 +154,7 @@ pub struct Probe {
     /// The backend that would be tried first.
     pub backend: Option<Backend>,
     pub h264: bool,
-    /// Only the GPU encodes HEVC.
+    /// HEVC Main is available in hardware or software.
     pub hevc: bool,
 }
 
@@ -164,18 +183,23 @@ pub struct Sizes {
 /// The pictures that can be encoded as `codec` here, where something here
 /// bounds them. `None` if software encodes `codec`, which takes over whatever
 /// the GPU refuses, or if nothing encodes it at all.
-///
-/// HEVC is the GPU's alone, so a picture outside these has no encoder, and the
-/// host is to keep within them.
 pub fn sizes(codec: Codec) -> Option<Sizes> {
-    let software = [Backend::X264, Backend::OpenH264];
+    let software = [Backend::SoftwareHevc, Backend::X264, Backend::OpenH264];
     if software.into_iter().any(|backend| backend.encodes(codec)) {
         return None;
     }
+    hardware_sizes(codec)
+}
+
+/// Driver bounds for a hardware-only encoder.
+pub fn hardware_sizes(codec: Codec) -> Option<Sizes> {
     #[cfg(target_os = "linux")]
     return vaapi::encodes(codec);
     #[cfg(not(target_os = "linux"))]
-    None
+    {
+        let _ = codec;
+        None
+    }
 }
 
 /// One started backend. Output is kept by the backend so that a failed frame
@@ -200,8 +224,7 @@ type Start = fn(Backend, &EncoderConfig) -> Result<Box<dyn BackendEncoder>, Enco
 ///   frames are refused with [`FrameError::DmaBuf`].
 /// - Odd configured sides are rounded down to even.
 /// - The GPU is used where it takes the configuration: see [`sizes`] for the
-///   pictures it takes, and it does not encode HDR. An H.264 stream it refuses
-///   goes to software. HEVC has no software behind it, so starting fails.
+///   pictures it takes. Software can take over either SDR codec.
 /// - The GPU encodes the H.264 profile asked for, or a lower one, and follows
 ///   the bitrate with its own rate control, which lets the first half second
 ///   of a busy picture run well over.

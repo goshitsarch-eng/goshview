@@ -1,5 +1,4 @@
-//! Where H.265 is not decoded on the GPU yet, which is everywhere but Linux:
-//! there is never a decoder, so a viewer asks hosts for H.264.
+//! No native HEVC acceleration on this target.
 
 use std::convert::Infallible;
 

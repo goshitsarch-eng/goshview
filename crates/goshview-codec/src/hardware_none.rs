@@ -34,3 +34,7 @@ impl Decoder {
         match self.never {}
     }
 }
+
+pub(crate) fn available() -> bool {
+    false
+}
