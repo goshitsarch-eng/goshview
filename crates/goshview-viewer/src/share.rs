@@ -57,6 +57,7 @@ pub struct Share {
     pub problem: Option<String>,
     port: Entity<InputState>,
     editing_port: bool,
+    invalid_port: bool,
     password: Entity<InputState>,
     again: Entity<InputState>,
     password_wrong: Option<&'static str>,
@@ -197,6 +198,7 @@ impl Share {
             problem: None,
             port,
             editing_port: false,
+            invalid_port: false,
             password,
             again,
             password_wrong: None,
@@ -208,11 +210,16 @@ impl Share {
     }
 
     /// One line about this computer's host, for the status bar.
-    pub fn summary(&self) -> SharedString {
+    pub fn summary(&self, compact: bool) -> SharedString {
         let Some(seen) = &self.seen else {
             return "Looking…".into();
         };
         match &seen.host {
+            Ok(status) if compact && !status.sessions.is_empty() => "Being viewed".into(),
+            Ok(_) if compact => "Sharing".into(),
+            Err(Trouble::DirectMode) if compact => "Direct mode".into(),
+            Err(Trouble::OtherHost(_)) if compact => "Port in use".into(),
+            Err(Trouble::Failed(_)) if compact => "Host error".into(),
             Ok(status) if status.sessions.is_empty() => {
                 format!("Sharing as {}", status.name).into()
             }
@@ -335,8 +342,13 @@ impl Share {
 
     fn save_port(&mut self, cx: &mut Context<Self>) {
         let typed = self.port.read(cx).value().trim().to_owned();
-        let Ok(port) = typed.parse::<u16>() else {
-            self.problem = Some("That is not a port number.".to_owned());
+        // Only the host knows which port its main listener is using.
+        let Some(port) = typed
+            .parse()
+            .ok()
+            .and_then(|port| goshview_server::settings::valid_direct_port(port, 0))
+        else {
+            self.invalid_port = true;
             cx.notify();
             return;
         };
@@ -634,13 +646,14 @@ impl Share {
         }
         let port = direct.port;
         let port_line = if self.editing_port {
+            let field = Field::number("Port", &self.port);
             line()
                 .items_end()
-                .child(
-                    div()
-                        .w(scaled(160.))
-                        .child(Field::number("Port", &self.port)),
-                )
+                .child(div().w(scaled(160.)).child(if self.invalid_port {
+                    field.invalid("Use 1024 to 65535, except 7443 and 17581.")
+                } else {
+                    field
+                }))
                 .child(
                     Button::new("save-port", "Save")
                         .on_click(cx.listener(|this, _, _, cx| this.save_port(cx))),
@@ -662,6 +675,7 @@ impl Share {
                         .size(ControlSize::Small)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.editing_port = true;
+                            this.invalid_port = false;
                             this.port.update(cx, |state, cx| {
                                 state.set_value(port.to_string(), window, cx);
                                 state.focus(window, cx);

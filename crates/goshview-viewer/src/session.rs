@@ -1030,10 +1030,10 @@ impl Goshview {
         cx.notify();
     }
 
-    fn toggle_sound(&mut self) {
+    fn toggle_sound(&mut self, cx: &mut Context<Self>) {
         if let Some((session, events)) = self.shown_session() {
             let on = session.toggle_sound(events);
-            self.set_muted(!on);
+            self.set_muted(!on, cx);
         }
     }
 
@@ -1218,7 +1218,7 @@ impl Goshview {
             } else {
                 ButtonKind::Ghost
             },
-            |this, _, _| this.toggle_sound(),
+            |this, _, cx| this.toggle_sound(cx),
             cx,
         ));
         let password = if saved {

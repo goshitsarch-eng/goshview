@@ -42,7 +42,7 @@ impl Goshview {
                 // Removed from the keyring by other means.
                 Ok(None) => {
                     this.config.logins.remove(&origin);
-                    this.save_config();
+                    this.save_config(cx);
                     this.ask_login(window, cx);
                 }
                 Err(why) => {
@@ -132,7 +132,7 @@ impl Goshview {
                 match kept {
                     Ok(()) => {
                         this.config.logins.insert(origin);
-                        this.save_config();
+                        this.save_config(cx);
                         this.tell(Status::Success, "Password saved", cx);
                     }
                     Err(why) => {
@@ -161,7 +161,7 @@ impl Goshview {
                 match forgotten {
                     Ok(()) => {
                         this.config.logins.remove(&origin);
-                        this.save_config();
+                        this.save_config(cx);
                         this.tell(Status::Success, "Forgot the saved password", cx);
                     }
                     Err(why) => {

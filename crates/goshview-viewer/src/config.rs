@@ -94,9 +94,15 @@ impl Config {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
+        let save = || {
+            file.write_all(&serde_json::to_vec_pretty(self)?)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, path)
+        };
+        save().inspect_err(|_| {
+            let _ = fs::remove_file(&temporary);
+        })
     }
 }
 

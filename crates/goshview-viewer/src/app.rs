@@ -17,7 +17,7 @@ use goshui::kit::{
 };
 use goshui::platform::{Autosave, AutosaveEvent, Store, WindowPlace};
 use goshui::shell::{AppShell, ShellState, SideNav, StatusBar, shell_state};
-use goshui::theme::{CarbonText as _, SCALES, type_style};
+use goshui::theme::{CarbonText as _, SCALES, scaled_px, type_style};
 use goshui::{ActiveCarbon as _, Carbon, CarbonIcon};
 use goshview_client::Address;
 use goshview_client::discover::{Machines, Unavailable};
@@ -203,9 +203,9 @@ impl Goshview {
             }),
         ];
         if let Some(saved) = &saved {
-            subscriptions.push(cx.subscribe(saved, |_, _, event, _| {
+            subscriptions.push(cx.subscribe(saved, |this, _, event, cx| {
                 if let AutosaveEvent::Failed(reason) = event {
-                    eprintln!("goshview: cannot save settings: {reason}");
+                    this.save_failed(reason, cx);
                 }
             }));
         }
@@ -536,7 +536,7 @@ impl Goshview {
                     .insert(recent.address.clone(), password);
             }
             self.config.remember(recent);
-            self.save_config();
+            self.save_config(cx);
         }
         self.stop_asking(window, cx);
         self.dialing = None;
@@ -594,7 +594,7 @@ impl Goshview {
         };
         // Kept, a wrong one would be sent again and again.
         if failure.wrong_password && self.config.passwords.remove(&origin).is_some() {
-            self.save_config();
+            self.save_config(cx);
         }
         self.stop_asking(window, cx);
         self.asking = Some(origin.clone());
@@ -652,18 +652,28 @@ impl Goshview {
             .update(cx, |state, cx| state.set_value("", window, cx));
     }
 
-    pub(crate) fn save_config(&self) {
+    fn save_failed(&self, reason: impl std::fmt::Display, cx: &mut Context<Self>) {
+        eprintln!("goshview: cannot save settings: {reason}");
+        let notice = Notice::new(Status::Error, "Cannot save settings")
+            .text("Check that your settings folder is writable and the disk has space.")
+            .key("settings-write");
+        self.notices.update(cx, |notices, cx| {
+            notices.push(notice, cx);
+        });
+    }
+
+    pub(crate) fn save_config(&self, cx: &mut Context<Self>) {
         if let Some(path) = &self.config_path
             && let Err(error) = self.config.save(path)
         {
-            eprintln!("goshview: cannot save settings: {error}");
+            self.save_failed(error, cx);
         }
     }
 
     /// Whether to ask hosts for their sound, now and from now on.
-    pub fn set_muted(&mut self, muted: bool) {
+    pub fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
         self.config.muted = muted;
-        self.save_config();
+        self.save_config(cx);
     }
 
     /// Changes how the window looks, and keeps it.
@@ -864,7 +874,14 @@ impl Goshview {
             Page::Sharing => self.share.clone().into_any_element(),
             Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
-        let status = self.share.read(cx).summary();
+        // Keep the sharing indicator readable even at the largest zoom.
+        let compact = window.viewport_size().width < scaled_px(360., cx);
+        let status = StatusBar::new().child(self.share.read(cx).summary(compact));
+        let status = if compact {
+            status
+        } else {
+            status.end(concat!("goshview ", env!("CARGO_PKG_VERSION")))
+        };
         let tabs = (!self.tabs.is_empty()).then(|| self.tab_strip(cx));
         let page = div()
             .size_full()
@@ -886,11 +903,7 @@ impl Goshview {
                 IconButton::new("about", CarbonIcon::Information, "About goshview")
                     .on_click(cx.listener(|this, _, window, cx| this.about(window, cx))),
             )
-            .status(
-                StatusBar::new()
-                    .child(status)
-                    .end(concat!("goshview ", env!("CARGO_PKG_VERSION"))),
-            )
+            .status(status)
             .child(page)
     }
 }

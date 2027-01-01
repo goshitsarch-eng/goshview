@@ -188,7 +188,7 @@ impl Goshview {
             Toggle::new("sound", "Play the sound of computers you view")
                 .on(!self.config.muted)
                 .on_change(cx.processor(|this, on: bool, _, cx| {
-                    this.set_muted(!on);
+                    this.set_muted(!on, cx);
                     cx.notify();
                 }))
                 .into_any_element(),

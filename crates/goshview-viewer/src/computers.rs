@@ -49,7 +49,14 @@ pub fn page(
     parts: Vec<AnyElement>,
 ) -> impl IntoElement {
     let narrow = is_narrow(window, cx);
-    ScrollArea::vertical(id).child(
+    // At large text scales even a single column can be wider than the
+    // viewport. Keep the whole column reachable, including its end buttons.
+    let area = if window.viewport_size().width < scaled_px(360., cx) {
+        ScrollArea::both(id).w_full().min_w(scaled(360.))
+    } else {
+        ScrollArea::vertical(id)
+    };
+    area.child(
         div()
             .flex()
             .flex_col()

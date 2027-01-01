@@ -1352,3 +1352,126 @@ fn a_saved_password_can_be_forgotten(cx: &mut TestAppContext) {
     click(cx, "Save password");
     assert!(dialog_is_open(cx));
 }
+
+#[goshui::kit::test]
+fn zoomed_pages_can_scroll_to_the_rightmost_action(cx: &mut TestAppContext) {
+    use goshui::kit::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+    let folder = Folder::new("zoomed-pages");
+    let fake = Arc::new(Fake::default());
+    *fake.machines.lock().unwrap() = Some(den());
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_resize(size(smallest().width, px(660.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.prefer(|p| p.display.scale = 2., window, cx);
+        });
+    });
+    settle(cx);
+    cx.simulate_event(ScrollEvent {
+        position: point(px(180.), px(330.)),
+        delta: ScrollDelta::Pixels(point(px(-800.), px(0.))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    });
+    settle(cx);
+    cx.update(|window, _| {
+        let copy = window.find_by_label("Copy the link of den");
+        assert!(
+            copy.visible() && copy.bounds().bottom_right().x <= smallest().width,
+            "{:?}",
+            copy.bounds()
+        );
+    });
+}
+
+#[goshui::kit::test]
+fn invalid_direct_port_keeps_the_editor_open(cx: &mut TestAppContext) {
+    let folder = Folder::new("bad-port");
+    let fake = Arc::new(Fake::default());
+    *fake.snapshot.lock().unwrap() = Some(sharing(false));
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_keystrokes("secondary-2");
+    let share = view.read_with(cx, |view, _| view.share.clone());
+    share.update(cx, |share, cx| {
+        share.tab = Tab::Direct;
+        cx.notify();
+    });
+    settle(cx);
+    click(cx, "Change port");
+    for value in ["0", "1023", "7443", "17581", "65536"] {
+        cx.simulate_keystrokes("secondary-a");
+        type_in(cx, value);
+        press(cx, "enter");
+        assert!(fake.done().is_empty(), "submitted port {value}");
+        assert!(cx.update(|window, _| window.try_find_by_label("Save").is_some()));
+    }
+    cx.simulate_keystrokes("secondary-a");
+    type_in(cx, "65535");
+    press(cx, "enter");
+    assert!(
+        fake.done()
+            .iter()
+            .any(|action| action.contains("Some(65535)"))
+    );
+}
+
+#[goshui::kit::test]
+fn a_failed_save_warns_in_the_window(cx: &mut TestAppContext) {
+    let folder = Folder::new("write-error");
+    let fake = Arc::new(Fake::default());
+    let (view, cx) = open(cx, &fake, &folder, None);
+    // A directory in place of the file makes the final rename fail.
+    std::fs::create_dir(folder.config()).unwrap();
+    cx.simulate_keystrokes("secondary-,");
+    settle(cx);
+    for _ in 0..2 {
+        click(cx, "Play the sound of computers you view");
+        view.read_with(cx, |view, cx| {
+            let center = view.notices.read(cx);
+            assert_eq!(center.len(), 1);
+            let (_, notice) = center.notices().next().unwrap();
+            assert_eq!(notice.status(), goshui::controls::Status::Error);
+            assert!(notice.title().contains("Cannot save"));
+        });
+    }
+}
+
+#[test]
+fn a_failed_save_removes_the_unfinished_settings_file() {
+    let folder = Folder::new("unfinished-write");
+    std::fs::create_dir(folder.config()).unwrap();
+    assert!(Config::default().save(&folder.config()).is_err());
+    assert!(folder.config().is_dir());
+    assert!(!folder.config().with_extension("new").exists());
+}
+
+#[goshui::kit::test]
+fn a_narrow_status_bar_keeps_the_viewing_warning(cx: &mut TestAppContext) {
+    let folder = Folder::new("compact-status");
+    let fake = Arc::new(Fake::default());
+    let mut snapshot = sharing(false);
+    snapshot
+        .host
+        .as_mut()
+        .unwrap()
+        .sessions
+        .push(api::SessionSummary::default());
+    *fake.snapshot.lock().unwrap() = Some(snapshot);
+    let (view, cx) = open(cx, &fake, &folder, None);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(smallest());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.prefer(|p| p.display.scale = 3., window, cx);
+        });
+    });
+    settle(cx);
+    cx.update(|window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Being viewed"));
+        assert!(!tree.contains(concat!("goshview ", env!("CARGO_PKG_VERSION"))));
+    });
+}
