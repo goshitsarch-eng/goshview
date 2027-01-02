@@ -6,6 +6,7 @@
 
 use std::error::Error as StdError;
 use std::fmt;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use goshview_media::{BoxError, Display, Frame, PixelFormat, Pixels, ScreenCapture};
@@ -27,7 +28,11 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplaySettingsW, GetDC, GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
     MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+    PROCESS_PER_MONITOR_DPI_AWARE, SetProcessDpiAwareness, SetProcessDpiAwarenessContext,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, HCURSOR, HICON,
     ICONINFO, IDC_APPSTARTING, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL,
@@ -63,8 +68,59 @@ fn utf16_z(slice: &[u16]) -> String {
     String::from_utf16_lossy(&slice[..end])
 }
 
+/// Enables Per-Monitor DPI Awareness V2 once per process so DXGI, GDI, and
+/// input APIs work in real physical pixels instead of DPI-virtualized sizes.
+pub fn ensure_dpi_aware() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        // SAFETY: process-wide Win32 DPI awareness opt-in; safe to call even
+        // if already set via application manifest (returns an ignored error).
+        unsafe {
+            if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
+                let _ = SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+            }
+        }
+    });
+}
+
+/// Raises the Windows scheduler timer resolution to 1 ms while active so
+/// frame pacing sleeps don't round up to 15.6 ms system ticks.
+struct TimerResolution(bool);
+
+impl TimerResolution {
+    fn request_1ms() -> Self {
+        // SAFETY: paired with `timeEndPeriod(1)` in `Drop` iff `timeBeginPeriod` returned 0.
+        let ok = unsafe { timeBeginPeriod(1) == 0 };
+        Self(ok)
+    }
+}
+
+impl Drop for TimerResolution {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: matches the successful `timeBeginPeriod(1)` above.
+            unsafe {
+                let _ = timeEndPeriod(1);
+            }
+        }
+    }
+}
+
+fn monitor_scale(monitor: HMONITOR) -> f32 {
+    let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+    // SAFETY: `monitor` is a valid HMONITOR from DXGI or EnumDisplayMonitors.
+    if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() }
+        && dpi_x > 0
+    {
+        dpi_x as f32 / 96.0
+    } else {
+        1.0
+    }
+}
+
 /// Lists every active Windows desktop monitor.
 pub fn list_displays() -> Result<Vec<Display>, BoxError> {
+    ensure_dpi_aware();
     let mut found = list_dxgi_displays().unwrap_or_default();
     if found.is_empty() {
         found = list_gdi_displays();
@@ -119,16 +175,7 @@ fn list_dxgi_displays() -> windows::core::Result<Vec<Display>> {
                 };
                 let primary = GetMonitorInfoW(desc.Monitor, &mut mi).as_bool()
                     && (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
-                let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-                let scale =
-                    if GetDpiForMonitor(desc.Monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
-                        .is_ok()
-                        && dpi_x > 0
-                    {
-                        dpi_x as f32 / 96.0
-                    } else {
-                        1.0
-                    };
+                let scale = monitor_scale(desc.Monitor);
                 let mut mode = DEVMODEW {
                     dmSize: std::mem::size_of::<DEVMODEW>() as u16,
                     ..Default::default()
@@ -183,6 +230,7 @@ fn list_gdi_displays() -> Vec<Display> {
                 let device = utf16_z(&info.szDevice);
                 let id = device_name_to_id(&device);
                 let primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                let scale = monitor_scale(monitor);
                 displays.push(Display {
                     name: id.clone(),
                     id,
@@ -191,7 +239,7 @@ fn list_gdi_displays() -> Vec<Display> {
                     width,
                     height,
                     refresh_hz: 60,
-                    scale: 1.0,
+                    scale,
                     primary,
                     headless: false,
                 });
@@ -277,6 +325,7 @@ impl DxgiDuplicator {
                     } else {
                         60
                     };
+                    let scale = monitor_scale(desc.Monitor);
                     let disp = Display {
                         name: id.clone(),
                         id: id.clone(),
@@ -285,7 +334,7 @@ impl DxgiDuplicator {
                         width,
                         height,
                         refresh_hz,
-                        scale: 1.0,
+                        scale,
                         primary,
                         headless: false,
                     };
@@ -372,6 +421,8 @@ impl DxgiDuplicator {
     fn acquire(
         &mut self,
         wait_ms: u32,
+        has_frame: bool,
+        show_cursor: bool,
         out: &mut Vec<u8>,
     ) -> windows::core::Result<Option<(u32, u32)>> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -385,6 +436,13 @@ impl DxgiDuplicator {
                 Ok(()) => {}
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
                 Err(error) => return Err(error),
+            }
+            // When only the hardware pointer moved and the viewer renders its
+            // own cursor, skip the full-screen GPU readback and encode.
+            if has_frame && !show_cursor && info.LastPresentTime == 0 && info.AccumulatedFrames == 0
+            {
+                let _ = self.duplication.ReleaseFrame();
+                return Ok(None);
             }
             let copied = (|| -> windows::core::Result<Option<(u32, u32)>> {
                 let Some(resource) = resource else {
@@ -625,10 +683,13 @@ pub struct WindowsCapture {
     has_frame: bool,
     quiet_since: Option<Instant>,
     next_ask: Instant,
+    _timer: TimerResolution,
 }
 
 impl WindowsCapture {
     pub fn start(options: &CaptureOptions) -> Result<Self, BoxError> {
+        ensure_dpi_aware();
+        let timer = TimerResolution::request_1ms();
         let fps = if options.max_fps == 0 {
             60
         } else {
@@ -666,6 +727,7 @@ impl WindowsCapture {
             has_frame: false,
             quiet_since: None,
             next_ask: now,
+            _timer: timer,
         })
     }
 
@@ -717,45 +779,49 @@ impl ScreenCapture for WindowsCapture {
                 .clamp(1, 50);
 
             match &mut self.source {
-                Source::Dxgi(dxgi) => match dxgi.acquire(wait_ms, &mut self.buffer) {
-                    Ok(Some((w, h))) => {
-                        let captured = Instant::now();
-                        self.width = w;
-                        self.height = h;
-                        self.has_frame = true;
-                        self.quiet_since = None;
-                        self.settle.frame_ready(captured);
-                        self.next_ask = self.pacer.frame_ready(captured, self.display.refresh_hz);
-                        return Ok(Some(Frame {
-                            width: self.width,
-                            height: self.height,
-                            pixels: Pixels::Memory {
-                                data: &self.buffer,
-                                stride: self.width * 4,
-                                format: PixelFormat::Xrgb8888,
-                            },
-                            captured,
-                            y_invert: false,
-                            settle: false,
-                            cursor_shape: query_cursor_shape(),
-                        }));
-                    }
-                    Ok(None) => {
-                        self.quiet_since.get_or_insert_with(Instant::now);
-                    }
-                    Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => {
-                        match DxgiDuplicator::open(&self.display.id) {
-                            Ok((new_dxgi, disp)) => {
-                                self.display = disp;
-                                self.source = Source::Dxgi(new_dxgi);
+                Source::Dxgi(dxgi) => {
+                    match dxgi.acquire(wait_ms, self.has_frame, self.show_cursor, &mut self.buffer)
+                    {
+                        Ok(Some((w, h))) => {
+                            let captured = Instant::now();
+                            self.width = w;
+                            self.height = h;
+                            self.has_frame = true;
+                            self.quiet_since = None;
+                            self.settle.frame_ready(captured);
+                            self.next_ask =
+                                self.pacer.frame_ready(captured, self.display.refresh_hz);
+                            return Ok(Some(Frame {
+                                width: self.width,
+                                height: self.height,
+                                pixels: Pixels::Memory {
+                                    data: &self.buffer,
+                                    stride: self.width * 4,
+                                    format: PixelFormat::Xrgb8888,
+                                },
+                                captured,
+                                y_invert: false,
+                                settle: false,
+                                cursor_shape: query_cursor_shape(),
+                            }));
+                        }
+                        Ok(None) => {
+                            self.quiet_since.get_or_insert_with(Instant::now);
+                        }
+                        Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => {
+                            match DxgiDuplicator::open(&self.display.id) {
+                                Ok((new_dxgi, disp)) => {
+                                    self.display = disp;
+                                    self.source = Source::Dxgi(new_dxgi);
+                                }
+                                Err(_) => self.switch_to_gdi()?,
                             }
-                            Err(_) => self.switch_to_gdi()?,
+                        }
+                        Err(_) => {
+                            self.switch_to_gdi()?;
                         }
                     }
-                    Err(_) => {
-                        self.switch_to_gdi()?;
-                    }
-                },
+                }
                 Source::Gdi(gdi) => {
                     let changed = gdi.capture(
                         self.display.x,

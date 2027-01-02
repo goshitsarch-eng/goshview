@@ -244,7 +244,8 @@ impl VtEncoder {
                 kVTCompressionPropertyKey_ExpectedFrameRate,
                 (&*fps_num as *const CFNumber).cast(),
             );
-            let gop_num: CFRetained<CFNumber> = CFNumber::new_i32((fps * 4) as i32);
+            let gop_num: CFRetained<CFNumber> =
+                CFNumber::new_i32((fps.saturating_mul(240).min(7200).max(fps)) as i32);
             let _ = VTSessionSetProperty(
                 session,
                 kVTCompressionPropertyKey_MaxKeyFrameInterval,

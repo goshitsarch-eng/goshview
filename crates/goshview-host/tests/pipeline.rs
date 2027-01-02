@@ -133,6 +133,51 @@ fn a_viewer_sees_the_screen_and_types_on_it() {
 }
 
 #[test]
+fn modest_fps_change_keeps_the_encoder() {
+    let call = call("FAKE-1");
+    call.viewer.video(true);
+    call.viewer.world.wait_for("encoder 1920x1080");
+    call.viewer.world.0.lock().unwrap().moving = true;
+    call.viewer.video(false);
+
+    // Stepping 60 -> 45 -> 30 stays within 2x of the encoder's 60 fps and
+    // should not tear down the encoder or emit an extra keyframe.
+    for fps in [45, 30, 60] {
+        call.host.change(StreamChange {
+            fps: Some(fps),
+            ..StreamChange::default()
+        });
+        call.viewer.world.wait_for(&format!("max fps {fps}"));
+        let frame = call.viewer.video(false);
+        assert!(!frame.keyframe, "fps {fps} forced an unnecessary keyframe");
+    }
+    let encoder_starts = call
+        .viewer
+        .world
+        .log()
+        .iter()
+        .filter(|entry| entry.starts_with("encoder "))
+        .count();
+    assert_eq!(encoder_starts, 1, "encoder should not have been recreated");
+
+    // Dropping below half (60 -> 15) recreates the encoder at the lower rate.
+    call.host.change(StreamChange {
+        fps: Some(15),
+        ..StreamChange::default()
+    });
+    call.viewer.world.wait_for("max fps 15");
+    call.viewer.video(true);
+    let encoder_starts = call
+        .viewer
+        .world
+        .log()
+        .iter()
+        .filter(|entry| entry.starts_with("encoder "))
+        .count();
+    assert_eq!(encoder_starts, 2);
+}
+
+#[test]
 fn a_replaced_screen_is_not_sent() {
     let call = call("VIRTUAL");
     call.viewer.video(true);

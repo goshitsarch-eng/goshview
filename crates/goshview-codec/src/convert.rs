@@ -294,6 +294,189 @@ fn block<L: Layout>(
     *v = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
 }
 
+/// Converts `frame` directly into tightly-packed BT.709 limited-range NV12
+/// (`width * height` Y bytes followed by `width * height / 2` interleaved UV
+/// bytes), using bilinear filtering whenever scaling is required.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn fill_nv12(
+    frame: &Frame<'_>,
+    width: u32,
+    height: u32,
+    dst: &mut [u8],
+) -> Result<(), FrameError> {
+    let (data, stride, format) = match frame.pixels {
+        Pixels::Memory {
+            data,
+            stride,
+            format,
+        } => (data, stride, format),
+        #[cfg(target_os = "linux")]
+        Pixels::DmaBuf { .. } => return Err(FrameError::DmaBuf),
+    };
+    if frame.width == 0 || frame.height == 0 {
+        return Err(FrameError::Empty);
+    }
+    let row = (frame.width as usize)
+        .checked_mul(4)
+        .ok_or(FrameError::ShortStride)?;
+    let stride = if stride == 0 { row } else { stride as usize };
+    if stride < row {
+        return Err(FrameError::ShortStride);
+    }
+    let needed = stride
+        .checked_mul(frame.height as usize)
+        .ok_or(FrameError::ShortData)?;
+    if data.len() < needed {
+        return Err(FrameError::ShortData);
+    }
+    let (w, h) = (width as usize, height as usize);
+    debug_assert!(w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2));
+    debug_assert!(dst.len() >= w * h * 3 / 2);
+
+    let source = Source {
+        data,
+        stride,
+        width: frame.width as usize,
+        height: frame.height as usize,
+        bottom_up: frame.y_invert,
+    };
+    use PixelFormat as F;
+    match format {
+        F::Xrgb8888 | F::Argb8888 => convert_nv12::<Bytes<2, 1, 0>>(source, w, h, dst),
+        F::Xbgr8888 | F::Abgr8888 => convert_nv12::<Bytes<0, 1, 2>>(source, w, h, dst),
+        F::Bgrx8888 | F::Bgra8888 => convert_nv12::<Bytes<1, 2, 3>>(source, w, h, dst),
+        F::Rgbx8888 | F::Rgba8888 => convert_nv12::<Bytes<3, 2, 1>>(source, w, h, dst),
+        F::Xbgr2101010 | F::Abgr2101010 => convert_nv12::<Xbgr2101010>(source, w, h, dst),
+    }
+    Ok(())
+}
+
+/// 8-bit fixed-point linear sample position `(idx0, idx1, frac_0_to_256)` for
+/// bilinear resizing with pixel-center alignment.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn bilinear_tap(at: usize, from: usize, to: usize) -> (usize, usize, i32) {
+    if from <= 1 || to <= 1 {
+        return (0, 0, 0);
+    }
+    // Map pixel centers: src = (at + 0.5) * from / to - 0.5, in 8-bit fixed point.
+    let num = ((2 * at + 1) as i64 * from as i64 - to as i64).max(0);
+    let den = (2 * to) as i64;
+    let fixed = (num * 256 + den / 2) / den;
+    let max_fixed = ((from - 1) as i64) * 256;
+    let clamped = fixed.min(max_fixed);
+    let idx0 = (clamped >> 8) as usize;
+    let idx1 = (idx0 + 1).min(from - 1);
+    let frac = (clamped & 0xff) as i32;
+    (idx0, idx1, frac)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[inline(always)]
+fn sample_bilinear<L: Layout>(
+    row0: &[u8],
+    row1: &[u8],
+    x0: usize,
+    x1: usize,
+    fx: i32,
+    fy: i32,
+) -> [i32; 3] {
+    let p00 = L::rgb(pixel(row0, x0));
+    let p10 = L::rgb(pixel(row0, x1));
+    let p01 = L::rgb(pixel(row1, x0));
+    let p11 = L::rgb(pixel(row1, x1));
+    let w0 = 256 - fx;
+    let h0 = 256 - fy;
+    [0, 1, 2].map(|c| {
+        let top = (p00[c] * w0 + p10[c] * fx + 128) >> 8;
+        let bot = (p01[c] * w0 + p11[c] * fx + 128) >> 8;
+        (top * h0 + bot * fy + 128) >> 8
+    })
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn convert_nv12<L: Layout>(source: Source<'_>, width: usize, height: usize, dst: &mut [u8]) {
+    let (y_plane, uv_plane) = dst[..width * height * 3 / 2].split_at_mut(width * height);
+    let row_at = |y: usize| -> &[u8] {
+        let from = if source.bottom_up {
+            source.height - 1 - y
+        } else {
+            y
+        };
+        &source.data[from * source.stride..][..source.width * 4]
+    };
+
+    let direct = (source.width == width || source.width == width + 1)
+        && (source.height == height || source.height == height + 1);
+    if direct {
+        for (pair_idx, (luma, uv)) in y_plane
+            .chunks_exact_mut(2 * width)
+            .zip(uv_plane.chunks_exact_mut(width))
+            .enumerate()
+        {
+            let top = &row_at(2 * pair_idx)[..width * 4];
+            let bottom = &row_at(2 * pair_idx + 1)[..width * 4];
+            let (luma_top, luma_bottom) = luma.split_at_mut(width);
+            let out = luma_top
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(luma_bottom.as_chunks_mut::<2>().0)
+                .zip(uv.as_chunks_mut::<2>().0);
+            let pairs = top.as_chunks::<8>().0.iter().zip(bottom.as_chunks::<8>().0);
+            for (((y0, y1), uv_pair), (t, b)) in out.zip(pairs) {
+                let pixels = [pixel(t, 0), pixel(t, 4), pixel(b, 0), pixel(b, 4)];
+                let [u, v] = uv_pair;
+                block::<L>(pixels, y0, y1, u, v);
+            }
+        }
+        return;
+    }
+
+    let cols: Vec<(usize, usize, i32)> = (0..width)
+        .map(|x| {
+            let (x0, x1, fx) = bilinear_tap(x, source.width, width);
+            (x0 * 4, x1 * 4, fx)
+        })
+        .collect();
+    for (pair_idx, (luma, uv)) in y_plane
+        .chunks_exact_mut(2 * width)
+        .zip(uv_plane.chunks_exact_mut(width))
+        .enumerate()
+    {
+        let (yt0, yt1, fyt) = bilinear_tap(2 * pair_idx, source.height, height);
+        let (yb0, yb1, fyb) = bilinear_tap(2 * pair_idx + 1, source.height, height);
+        let top0 = row_at(yt0);
+        let top1 = row_at(yt1);
+        let bot0 = row_at(yb0);
+        let bot1 = row_at(yb1);
+        let (luma_top, luma_bottom) = luma.split_at_mut(width);
+        let out = luma_top
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(luma_bottom.as_chunks_mut::<2>().0)
+            .zip(uv.as_chunks_mut::<2>().0);
+        for (((y0, y1), uv_pair), col_pair) in out.zip(cols.as_chunks::<2>().0) {
+            let (lx0, lx1, lfx) = col_pair[0];
+            let (rx0, rx1, rfx) = col_pair[1];
+            let rgb = [
+                sample_bilinear::<L>(top0, top1, lx0, lx1, lfx, fyt),
+                sample_bilinear::<L>(top0, top1, rx0, rx1, rfx, fyt),
+                sample_bilinear::<L>(bot0, bot1, lx0, lx1, lfx, fyb),
+                sample_bilinear::<L>(bot0, bot1, rx0, rx1, rfx, fyb),
+            ];
+            let luma_of =
+                |[r, g, b]: [i32; 3]| (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8;
+            *y0 = [luma_of(rgb[0]), luma_of(rgb[1])];
+            *y1 = [luma_of(rgb[2]), luma_of(rgb[3])];
+            let [r, g, b] =
+                [0, 1, 2].map(|c| (rgb[0][c] + rgb[1][c] + rgb[2][c] + rgb[3][c] + 2) >> 2);
+            uv_pair[0] = (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8;
+            uv_pair[1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The C clamps luma and chroma. Dropping the clamps is only right if no

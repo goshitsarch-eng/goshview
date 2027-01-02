@@ -604,19 +604,25 @@ impl Video {
             h264_profile_iop: settings.h264_profile.1,
             hdr: false,
         };
-        // Anything but the bitrate needs a new encoder.
+        // Keep the encoder across bitrate changes and modest frame-rate steps
+        // (within a 2x factor, matching the viewer's `Pace`) so adaptive
+        // pacing does not tear down the encoder and force keyframe bursts.
         let reusable = encoding.take().filter(|current| {
-            current.config
-                == EncoderConfig {
-                    bitrate_bps: current.config.bitrate_bps,
-                    ..wanted
-                }
+            let fps_compatible = wanted.fps.saturating_mul(2) >= current.config.fps
+                && wanted.fps <= current.config.fps.saturating_mul(2);
+            fps_compatible
+                && current.config
+                    == EncoderConfig {
+                        bitrate_bps: current.config.bitrate_bps,
+                        fps: current.config.fps,
+                        ..wanted
+                    }
         });
         let current = match reusable {
             Some(mut current) => {
                 if current.config.bitrate_bps != wanted.bitrate_bps {
                     current.encoder.set_bitrate(wanted.bitrate_bps)?;
-                    current.config = wanted;
+                    current.config.bitrate_bps = wanted.bitrate_bps;
                 }
                 encoding.insert(current)
             }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use goshview_audio::AudioCapture;
 use goshview_audio::wasapi::WasapiCapture;
 use goshview_capture::CaptureOptions;
-use goshview_capture::windows::{WindowsCapture, list_displays};
+use goshview_capture::windows::{WindowsCapture, ensure_dpi_aware, list_displays};
 use goshview_codec::{Backend as VideoBackend, Encoder};
 use goshview_input::windows::{WindowsClipboard, WindowsInput};
 use goshview_media::{BoxError, Codec, EncoderConfig, InputSink, ScreenCapture, VideoEncoder};
@@ -26,6 +26,7 @@ pub struct WindowsDesktop {
 
 impl WindowsDesktop {
     pub fn new() -> Self {
+        ensure_dpi_aware();
         Self::default()
     }
 }

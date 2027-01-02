@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-audio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2 0.6.2",
  "goshview-media",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-capture"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2 0.6.2",
  "goshview-media",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "goshview-host",
  "goshview-media",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-codec"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "goshview-media",
  "libloading 0.9.1",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ctrlc",
  "goshview-audio",
@@ -2790,7 +2790,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-input"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "goshview-media",
  "goshview-proto",
@@ -2807,18 +2807,18 @@ dependencies = [
 
 [[package]]
 name = "goshview-media"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "goshview-opus"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "opus-pure",
 ]
 
 [[package]]
 name = "goshview-portal"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-core",
  "goshview-capture",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-proto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-rtc"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes",
  "ctr",
@@ -2857,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -2876,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "goshview-viewer"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "getrandom 0.4.4",

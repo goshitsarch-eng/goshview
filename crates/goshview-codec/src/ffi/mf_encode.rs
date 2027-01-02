@@ -16,20 +16,21 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQualityVsSpeed,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncH264CABACEnable,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
-    IMFMediaEventGenerator, IMFShutdown, IMFTransform, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS,
-    MEError, METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT,
-    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
-    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_TRANSFORM_ASYNC,
-    MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFCreateDXGIDeviceManager, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235,
-    MFSTARTUP_NOSOCKET, MFSampleExtension_CleanPoint, MFStartup, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
-    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    IMFMediaBuffer, IMFMediaEventGenerator, IMFSample, IMFShutdown, IMFTransform,
+    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MEError, METransformHaveOutput, METransformNeedInput,
+    MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_EVENT_FLAG_NO_WAIT, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
+    MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
+    MF_MT_YUV_MATRIX, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+    MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFMediaType_Video, MFNominalRange_16_235, MFSTARTUP_NOSOCKET, MFSampleExtension_CleanPoint,
+    MFStartup, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_DATA_BUFFER_INCOMPLETE, MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE,
@@ -47,7 +48,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
 
-use crate::convert::I420;
+use crate::convert;
 use crate::{BackendEncoder, EncodeError, software};
 
 const CLSID_MS_H264_ENCODER_MFT: GUID = GUID::from_u128(0x6ca50344_051a_4ded_9779_a43305165e35);
@@ -191,12 +192,17 @@ pub(crate) struct MfEncoder {
     provides_samples: bool,
     out_buffer_size: u32,
     intel_vbr: bool,
-    bitrate_bps: u32,
+    target_bitrate_bps: u32,
+    applied_bitrate_bps: u32,
     codec: Codec,
-    picture: I420,
-    nv12: Vec<u8>,
+    width: u32,
+    height: u32,
+    in_sample: IMFSample,
+    in_buffer: IMFMediaBuffer,
+    nv12_len: usize,
     output: Vec<u8>,
     frame_duration: i64,
+    last_captured: Option<Instant>,
     time: i64,
     keyframe_wanted: bool,
     _manager: Option<windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager>,
@@ -346,27 +352,24 @@ impl MfEncoder {
             } else {
                 eAVEncCommonRateControlMode_CBR.0 as u32
             };
-            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonRateControlMode, rc_mode);
-            if intel_vbr {
-                set_codec_u32(
-                    &codec_api,
-                    &CODECAPI_AVEncCommonMaxBitRate,
-                    bitrate_bps.saturating_mul(2).min(100_000_000),
-                );
+            let max_rate = if intel_vbr {
+                ((u64::from(bitrate_bps) * 5) / 4).min(100_000_000) as u32
             } else {
-                set_codec_u32(
-                    &codec_api,
-                    &CODECAPI_AVEncCommonBufferSize,
-                    (bitrate_bps / 2).max(1),
-                );
-            }
+                bitrate_bps
+            };
+            let gop = fps.saturating_mul(240).min(7200).max(fps);
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonRateControlMode, rc_mode);
+            set_codec_u32(
+                &codec_api,
+                &CODECAPI_AVEncCommonBufferSize,
+                (bitrate_bps / 2).max(1),
+            );
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
             set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMeanBitRate, bitrate_bps);
-            if !intel_vbr {
-                set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMaxBitRate, bitrate_bps);
-            }
             set_codec_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
             set_codec_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            set_codec_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, fps.saturating_mul(4));
+            set_codec_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop);
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonQualityVsSpeed, 50);
             if codec == Codec::H264 {
                 let cabac = matches!(h264_profile_idc, 0 | 77 | 100);
                 set_codec_bool(&codec_api, &CODECAPI_AVEncH264CABACEnable, cabac);
@@ -445,27 +448,19 @@ impl MfEncoder {
             }
 
             set_codec_u32(&codec_api, &CODECAPI_AVEncCommonRateControlMode, rc_mode);
-            if intel_vbr {
-                set_codec_u32(
-                    &codec_api,
-                    &CODECAPI_AVEncCommonMaxBitRate,
-                    bitrate_bps.saturating_mul(2).min(100_000_000),
-                );
-            } else if nvenc_vbr {
-                set_codec_u32(
-                    &codec_api,
-                    &CODECAPI_AVEncCommonBufferSize,
-                    (bitrate_bps / 2).max(1),
-                );
-            }
+            set_codec_u32(
+                &codec_api,
+                &CODECAPI_AVEncCommonBufferSize,
+                (bitrate_bps / 2).max(1),
+            );
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMeanBitRate, bitrate_bps);
             set_codec_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
+            set_codec_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop);
+            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonQualityVsSpeed, 50);
             if codec == Codec::H264 {
                 let cabac = matches!(h264_profile_idc, 0 | 77 | 100);
                 set_codec_bool(&codec_api, &CODECAPI_AVEncH264CABACEnable, cabac);
-            }
-            set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMeanBitRate, bitrate_bps);
-            if !intel_vbr {
-                set_codec_u32(&codec_api, &CODECAPI_AVEncCommonMaxBitRate, bitrate_bps);
             }
 
             let info = transform.GetOutputStreamInfo(out_stream)?;
@@ -478,6 +473,13 @@ impl MfEncoder {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
 
+            let nv12_len = (width as usize) * (height as usize) * 3 / 2;
+            let nv12_u32 = u32::try_from(nv12_len).map_err(|_| E_FAIL)?;
+            let in_buffer = MFCreateMemoryBuffer(nv12_u32)?;
+            in_buffer.SetCurrentLength(nv12_u32)?;
+            let in_sample = MFCreateSample()?;
+            in_sample.AddBuffer(&in_buffer)?;
+
             let frame_duration = (10_000_000i64 / i64::from(fps.max(1))).max(1);
             Ok(Self {
                 transform,
@@ -489,12 +491,17 @@ impl MfEncoder {
                 provides_samples,
                 out_buffer_size,
                 intel_vbr,
-                bitrate_bps,
+                target_bitrate_bps: bitrate_bps,
+                applied_bitrate_bps: bitrate_bps,
                 codec,
-                picture: I420::new(width, height),
-                nv12: vec![0u8; (width as usize) * (height as usize) * 3 / 2],
+                width,
+                height,
+                in_sample,
+                in_buffer,
+                nv12_len,
                 output: Vec::with_capacity(256 * 1024),
                 frame_duration,
+                last_captured: None,
                 time: 0,
                 keyframe_wanted: true,
                 _manager: manager,
@@ -502,55 +509,82 @@ impl MfEncoder {
         }
     }
 
-    fn pack_nv12(&mut self) {
-        let width = self.picture.width() as usize;
-        let height = self.picture.height() as usize;
-        let y_stride = self.picture.y_stride();
-        let uv_stride = self.picture.uv_stride();
-        let y_src = self.picture.y();
-        let u_src = self.picture.u();
-        let v_src = self.picture.v();
-
-        let (y_dst, uv_dst) = self.nv12.split_at_mut(width * height);
-        for (row, dst) in y_src
-            .chunks_exact(y_stride)
-            .take(height)
-            .zip(y_dst.chunks_exact_mut(width))
-        {
-            dst.copy_from_slice(&row[..width]);
+    fn apply_bitrate(&mut self, bitrate_bps: u32) {
+        if bitrate_bps == self.applied_bitrate_bps {
+            return;
         }
-        let cw = width / 2;
-        let ch = height / 2;
-        for row_idx in 0..ch {
-            let u_row = &u_src[row_idx * uv_stride..row_idx * uv_stride + cw];
-            let v_row = &v_src[row_idx * uv_stride..row_idx * uv_stride + cw];
-            let dst_row = &mut uv_dst[row_idx * width..(row_idx + 1) * width];
-            for col in 0..cw {
-                dst_row[col * 2] = u_row[col];
-                dst_row[col * 2 + 1] = v_row[col];
-            }
+        let max_rate = if self.intel_vbr {
+            ((u64::from(bitrate_bps) * 5) / 4).min(100_000_000) as u32
+        } else {
+            bitrate_bps
+        };
+        let buf_size = (bitrate_bps / 2).max(1);
+        if bitrate_bps >= self.applied_bitrate_bps {
+            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
+            set_codec_u32(
+                &self.codec_api,
+                &CODECAPI_AVEncCommonMeanBitRate,
+                bitrate_bps,
+            );
+            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonBufferSize, buf_size);
+        } else {
+            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonBufferSize, buf_size);
+            set_codec_u32(
+                &self.codec_api,
+                &CODECAPI_AVEncCommonMeanBitRate,
+                bitrate_bps,
+            );
+            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
         }
+        self.applied_bitrate_bps = bitrate_bps;
     }
 
-    fn make_input_sample(
-        &mut self,
-    ) -> windows::core::Result<windows::Win32::Media::MediaFoundation::IMFSample> {
-        let len = u32::try_from(self.nv12.len()).map_err(|_| E_FAIL)?;
-        // SAFETY: freshly created MF memory buffer locked for exact length of `self.nv12`.
-        unsafe {
-            let buffer = MFCreateMemoryBuffer(len)?;
+    fn prepare_input_sample(&mut self, frame: &Frame<'_>) -> Result<i64, EncodeError> {
+        let len = u32::try_from(self.nv12_len)
+            .map_err(|_| EncodeError::Output("Media Foundation input sample failed"))?;
+        // SAFETY: `self.in_buffer` has capacity `self.nv12_len` and is unlocked before returning.
+        let convert_result = unsafe {
             let mut dst = std::ptr::null_mut();
-            buffer.Lock(&mut dst, None, None)?;
-            std::ptr::copy_nonoverlapping(self.nv12.as_ptr(), dst, self.nv12.len());
-            buffer.Unlock()?;
-            buffer.SetCurrentLength(len)?;
-            let sample = MFCreateSample()?;
-            sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(self.time)?;
-            sample.SetSampleDuration(self.frame_duration)?;
-            self.time = self.time.saturating_add(self.frame_duration);
-            Ok(sample)
+            self.in_buffer
+                .Lock(&mut dst, None, None)
+                .map_err(|_| EncodeError::Output("Media Foundation input lock failed"))?;
+            let slice = std::slice::from_raw_parts_mut(dst, self.nv12_len);
+            let res = convert::fill_nv12(frame, self.width, self.height, slice);
+            let _ = self.in_buffer.Unlock();
+            res
+        };
+        convert_result.map_err(EncodeError::Frame)?;
+
+        let max_dur = if frame.settle {
+            self.frame_duration.max(2_500_000)
+        } else {
+            self.frame_duration.saturating_mul(2)
+        };
+        let sample_dur = match self.last_captured {
+            Some(prev) => {
+                let elapsed_100ns = (frame.captured.saturating_duration_since(prev).as_nanos()
+                    / 100)
+                    .min(i64::MAX as u128) as i64;
+                elapsed_100ns.clamp(self.frame_duration, max_dur)
+            }
+            None => self.frame_duration,
+        };
+        self.last_captured = Some(frame.captured);
+
+        // SAFETY: updates the reusable input sample's length, timestamp, and duration.
+        unsafe {
+            self.in_buffer
+                .SetCurrentLength(len)
+                .map_err(|_| EncodeError::Output("Media Foundation input length failed"))?;
+            self.in_sample
+                .SetSampleTime(self.time)
+                .map_err(|_| EncodeError::Output("Media Foundation sample time failed"))?;
+            self.in_sample
+                .SetSampleDuration(sample_dur)
+                .map_err(|_| EncodeError::Output("Media Foundation sample duration failed"))?;
         }
+        self.time = self.time.saturating_add(sample_dur);
+        Ok(sample_dur)
     }
 
     fn pull_output(&mut self) -> windows::core::Result<Option<bool>> {
@@ -662,11 +696,19 @@ impl BackendEncoder for MfEncoder {
         force_keyframe: bool,
     ) -> Result<Option<bool>, EncodeError> {
         self.keyframe_wanted |= force_keyframe;
-        self.picture.load(frame).map_err(EncodeError::Frame)?;
-        self.pack_nv12();
-        let sample = self
-            .make_input_sample()
-            .map_err(|_| EncodeError::Output("Media Foundation input sample failed"))?;
+        let sample_dur = self.prepare_input_sample(frame)?;
+        // Static settle frames arrive after an idle gap; scale their effective
+        // bitrate proportionally to elapsed time so text sharpens quickly
+        // without exceeding average bytes/second over the link.
+        let effective = if frame.settle && sample_dur > self.frame_duration {
+            let scaled = (u64::from(self.target_bitrate_bps) * sample_dur as u64)
+                / self.frame_duration as u64;
+            let cap = (u64::from(self.target_bitrate_bps) * 8).min(100_000_000);
+            scaled.clamp(u64::from(self.target_bitrate_bps), cap) as u32
+        } else {
+            self.target_bitrate_bps
+        };
+        self.apply_bitrate(effective);
         if self.keyframe_wanted {
             set_codec_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
         }
@@ -676,13 +718,18 @@ impl BackendEncoder for MfEncoder {
             // submit the frame, and keep accumulating future credits until output arrives.
             let mut sent = false;
             if self.input_credits > 0 {
-                // SAFETY: sample is valid for ProcessInput.
-                unsafe { self.transform.ProcessInput(self.in_stream, &sample, 0) }
-                    .map_err(|_| EncodeError::Output("Media Foundation ProcessInput failed"))?;
+                // SAFETY: `self.in_sample` is valid for ProcessInput.
+                unsafe {
+                    self.transform
+                        .ProcessInput(self.in_stream, &self.in_sample, 0)
+                }
+                .map_err(|_| EncodeError::Output("Media Foundation ProcessInput failed"))?;
                 self.input_credits -= 1;
                 sent = true;
             }
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let started = Instant::now();
+            let spin_until = started + Duration::from_millis(4);
+            let deadline = started + Duration::from_secs(2);
             loop {
                 // SAFETY: non-blocking GetEvent on unlocked async MFT.
                 let event = match unsafe {
@@ -692,10 +739,15 @@ impl BackendEncoder for MfEncoder {
                 } {
                     Ok(event) => event,
                     Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                        if Instant::now() >= deadline {
+                        let now = Instant::now();
+                        if now >= deadline {
                             return Err(EncodeError::Output("Media Foundation timed out"));
                         }
-                        std::thread::sleep(Duration::from_millis(1));
+                        if now < spin_until {
+                            std::thread::yield_now();
+                        } else {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
                         continue;
                     }
                     Err(_) => {
@@ -708,11 +760,12 @@ impl BackendEncoder for MfEncoder {
                     return Err(EncodeError::Output("Media Foundation async error"));
                 } else if kind == METransformNeedInput.0 as u32 {
                     if !sent {
-                        // SAFETY: sample is valid for ProcessInput.
-                        unsafe { self.transform.ProcessInput(self.in_stream, &sample, 0) }
-                            .map_err(|_| {
-                                EncodeError::Output("Media Foundation ProcessInput failed")
-                            })?;
+                        // SAFETY: `self.in_sample` is valid for ProcessInput.
+                        unsafe {
+                            self.transform
+                                .ProcessInput(self.in_stream, &self.in_sample, 0)
+                        }
+                        .map_err(|_| EncodeError::Output("Media Foundation ProcessInput failed"))?;
                         sent = true;
                     } else {
                         self.input_credits += 1;
@@ -728,9 +781,12 @@ impl BackendEncoder for MfEncoder {
             }
         } else {
             // Synchronous MFT.
-            // SAFETY: sample is valid for ProcessInput.
-            unsafe { self.transform.ProcessInput(self.in_stream, &sample, 0) }
-                .map_err(|_| EncodeError::Output("Media Foundation ProcessInput failed"))?;
+            // SAFETY: `self.in_sample` is valid for ProcessInput.
+            unsafe {
+                self.transform
+                    .ProcessInput(self.in_stream, &self.in_sample, 0)
+            }
+            .map_err(|_| EncodeError::Output("Media Foundation ProcessInput failed"))?;
             self.pull_output()
                 .map_err(|_| EncodeError::Output("Media Foundation ProcessOutput failed"))?
         };
@@ -747,33 +803,8 @@ impl BackendEncoder for MfEncoder {
 
     fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), EncodeError> {
         let clamped = software::clamp_bitrate(bitrate_bps);
-        if self.intel_vbr {
-            let max_rate = clamped.saturating_mul(2).min(100_000_000);
-            if clamped >= self.bitrate_bps {
-                set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
-                set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, clamped);
-            } else {
-                set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, clamped);
-                set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, max_rate);
-            }
-        } else if clamped >= self.bitrate_bps {
-            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, clamped);
-            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, clamped);
-            set_codec_u32(
-                &self.codec_api,
-                &CODECAPI_AVEncCommonBufferSize,
-                (clamped / 2).max(1),
-            );
-        } else {
-            set_codec_u32(
-                &self.codec_api,
-                &CODECAPI_AVEncCommonBufferSize,
-                (clamped / 2).max(1),
-            );
-            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, clamped);
-            set_codec_u32(&self.codec_api, &CODECAPI_AVEncCommonMaxBitRate, clamped);
-        }
-        self.bitrate_bps = clamped;
+        self.target_bitrate_bps = clamped;
+        self.apply_bitrate(clamped);
         Ok(())
     }
 }

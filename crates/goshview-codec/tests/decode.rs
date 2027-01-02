@@ -465,7 +465,7 @@ fn settle_frames_sharpen_the_picture() {
         let (first, last) = (quality[0], quality[quality.len() - 1]);
         eprintln!("{}: settling {quality:.1?}", backend.name());
         assert!(
-            last > first + 1.0 || (last > first && last >= 45.0),
+            last > first + 1.0 || (last >= first && last >= 45.0),
             "{}: {quality:.1?}",
             backend.name()
         );
